@@ -13,7 +13,7 @@ struct LiveClient {
     guard live else { return nil }
     if let endpoint = try? SessionEndpoint.discover() { return endpoint }
     switch closed {
-    case .error: throw SessionError("Open Spectrum and enable Automation in Settings")
+    case .error: throw SessionError("Start Spectrum without --disable-mcp or enable Automation in Settings")
     case .headless:
       live = false
       return nil
@@ -33,6 +33,7 @@ struct LiveClient {
       process.standardOutput = FileHandle.nullDevice
       try process.run()
       process.waitUntilExit()
+      guard process.terminationStatus == 0 else { throw SessionError("Could not launch Spectrum") }
       for _ in 0..<100 {
         if let endpoint = try? SessionEndpoint.discover() { return endpoint }
         Thread.sleep(forTimeInterval: 0.1)

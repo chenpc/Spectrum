@@ -13,6 +13,7 @@ class SpectrumUITestBase: XCTestCase {
             .appendingPathComponent("spectrum-uitest-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: userDir, withIntermediateDirectories: true)
         app.launchArguments = ["--userdir", userDir.path]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
     }
 

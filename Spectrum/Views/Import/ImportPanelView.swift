@@ -267,6 +267,7 @@ struct ImportPanelView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
             }
+            .accessibilityIdentifier(AccessibilityID.importCloseButton)
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
         }

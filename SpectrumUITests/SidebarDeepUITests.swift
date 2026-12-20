@@ -45,6 +45,7 @@ final class SidebarDeepUITests: XCTestCase {
         }
 
         app.launchArguments = ["--userdir", userDir.path, "--add-folder", workDir.path]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
     }
 

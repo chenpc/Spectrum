@@ -185,7 +185,7 @@ final class WindowSession {
 
   func invoke(_ name: String, args: JSONObject) throws -> JSONObject {
     #if !SPECTRUM_CLI && !SESSION_SMOKE
-      if name == "desktop_action" {
+      if host.isWindow && name == "desktop_action" {
         try host.validate(name, args)
         guard let action = args["action"] as? String else {
           throw InvalidArguments("Missing action")
@@ -195,10 +195,10 @@ final class WindowSession {
     #endif
     var result = try host.call(name, args)
     #if !SPECTRUM_CLI && !SESSION_SMOKE
-      if name == "ui_inspect" {
+      if host.isWindow && name == "ui_inspect" {
         result["fullscreen"] = anchor?.window?.styleMask.contains(.fullScreen) ?? false
       }
-      if name == "import_scan", let folder = result["folder"] as? String,
+      if host.isWindow && name == "import_scan", let folder = result["folder"] as? String,
         let rows = result["items"] as? [JSONObject]
       {
         imports.replaceScan(
@@ -218,23 +218,36 @@ final class WindowSession {
   }
 }
 
-/// Only the settings UI can grant access. Revocation invalidates outstanding connections.
+/// Launch arguments and local Settings control the app listener.
 #if !SPECTRUM_CLI
   @Observable
 #endif
 @MainActor
 final class DesktopControl {
-  #if SPECTRUM_UI_LIVE
-    // Isolate discovery and media in the test launch directory. The Settings
-    // switch must still be clicked to grant access to this window.
-    static let shared: DesktopControl = {
-      guard let sandbox = AppLaunchArgs.shared.userDir else { return DesktopControl() }
-      return DesktopControl(directory: sandbox.appendingPathComponent("connection"),
-                            read: sandbox.appendingPathComponent("Media").path)
-    }()
-  #else
+  #if SPECTRUM_CLI || SESSION_SMOKE
     static let shared = DesktopControl()
+  #else
+    static let shared: DesktopControl = {
+      let launch = AppLaunchArgs.shared
+      if let sandbox = launch.userDir {
+        let directory = sandbox.appendingPathComponent("connection")
+        #if SPECTRUM_UI_LIVE
+          return DesktopControl(directory: directory, read: sandbox.appendingPathComponent("Media").path,
+            enableMCP: launch.enableMCP)
+        #else
+          // A custom library must never publish into the regular desktop endpoint.
+          let media = sandbox.appendingPathComponent("Agents").path
+          return DesktopControl(directory: directory, defaultFolder: URL(fileURLWithPath: media), enableMCP: launch.enableMCP)
+        #endif
+      }
+      // --userdir resets the standard defaults domain during UI tests.
+      return DesktopControl(preferences: UserDefaults(suiteName: "com.spectrum.Spectrum.Automation"),
+                            enableMCP: launch.enableMCP)
+    }()
   #endif
+  private let preferences: UserDefaults?
+  private let defaultFolder: URL?
+  private(set) var controlRequested: Bool
   private weak var window: WindowSession?
   private var listener: SessionListener?
   private var generation = UUID()
@@ -247,10 +260,16 @@ final class DesktopControl {
   private var remoteJobs = [String: PendingRender]()
   private let renderQueue = DispatchQueue(label: "Spectrum.live.render", qos: .userInitiated)
 
-  init(directory: URL = SessionEndpoint.directory, read: String = "", write: String = "") {
+  init(directory: URL = SessionEndpoint.directory, read: String = "", write: String = "",
+       preferences: UserDefaults? = nil, defaultFolder: URL? = nil, enableMCP: Bool = false) {
     self.directory = directory
-    readFolder = read
-    writeFolder = write
+    self.preferences = preferences
+    self.defaultFolder = defaultFolder
+    controlRequested = enableMCP
+    let folders = preferences?.dictionary(forKey: "folders")
+    readFolder = folders?["read"] as? String ?? read
+    writeFolder = folders?["write"] as? String ?? write
+    port = UInt16(exactly: preferences?.integer(forKey: "port") ?? 0) ?? 0
   }
   private(set) var enabled = false
   private(set) var status = "Off"
@@ -263,11 +282,12 @@ final class DesktopControl {
     guard !enabled, self.window !== window else { return }
     self.window?.revoke()
     self.window = window
+    if controlRequested { restart(true) }
   }
 
   func detach(_ window: WindowSession) {
     guard self.window === window else { return }
-    configure(false)
+    restart(false)
     self.window = nil
   }
 
@@ -277,16 +297,27 @@ final class DesktopControl {
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = false
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    if read { readFolder = url.path } else { writeFolder = url.path }
-    if enabled { configure(true) }
+    setFolder(url.path, read: read)
+  }
+
+  func setFolder(_ path: String, read: Bool) {
+    if read { readFolder = path } else { writeFolder = path }
+    preferences?.set(["read": readFolder, "write": writeFolder], forKey: "folders")
+    if controlRequested { restart(true) }
   }
 
   func setPort(_ value: UInt16) {
     port = value
-    if enabled { configure(true) }
+    preferences?.set(Int(value), forKey: "port")
+    if controlRequested { restart(true) }
   }
 
   func configure(_ on: Bool) {
+    controlRequested = on
+    restart(on)
+  }
+
+  private func restart(_ on: Bool) {
     generation = UUID()
     listener = nil
     remoteJobs.removeAll()
@@ -296,14 +327,17 @@ final class DesktopControl {
     guard on else { return }
     do {
       guard let window else { throw SessionError("Open a Spectrum window first") }
-      if readFolder.isEmpty && writeFolder.isEmpty {
-        let folder = try FileManager.default.url(
+      if preferences?.object(forKey: "folders") == nil && readFolder.isEmpty && writeFolder.isEmpty {
+        let folder = try defaultFolder ?? FileManager.default.url(
           for: .documentDirectory, in: .userDomainMask,
           appropriateFor: nil, create: true
         ).appendingPathComponent("ArtCraft/Agents/Spectrum")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         readFolder = folder.path
         writeFolder = folder.path
+      }
+      guard !readFolder.isEmpty || !writeFolder.isEmpty else {
+        throw SessionError("Choose a read or write folder to start MCP")
       }
       if !readFolder.isEmpty { try window.host.grantRead(readFolder) }
       if !writeFolder.isEmpty { try window.host.grantWrite(writeFolder) }

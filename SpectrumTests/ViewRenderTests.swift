@@ -6,6 +6,7 @@ import AVFoundation
 import CoreGraphics
 @testable import Spectrum
 
+#if !SPECTRUM_HEADLESS_TESTS
 /// Host-renders several low-coverage SwiftUI views through an `NSHostingView`
 /// so SwiftUI evaluates their full body (conditional branches, switch/format
 /// helpers) that are hard to reach via UI tests. Rendering without crashing is
@@ -266,3 +267,4 @@ final class ViewRenderTests: XCTestCase {
         XCTAssertTrue(true)
     }
 }
+#endif

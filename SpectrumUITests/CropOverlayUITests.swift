@@ -36,6 +36,7 @@ final class CropOverlayUITests: XCTestCase {
             "--userdir", userDir.path,
             "--add-folder", workDir.path,
         ]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
     }
 

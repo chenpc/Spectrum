@@ -25,6 +25,7 @@ final class E2EUsabilityTests: XCTestCase {
             "--userdir", userDir.path,
             "--add-folder", fixturesDir.path,
         ]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
     }
 
@@ -177,7 +178,7 @@ final class E2EUsabilityTests: XCTestCase {
 
 #if SPECTRUM_UI_LIVE
 final class LiveWindowUITests: XCTestCase {
-    func testCLIAndMCPDriveTheSameWindow() throws {
+    func testMCPDrivesTheWindow() throws {
         continueAfterFailure = false
         let fm = FileManager.default
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -192,68 +193,115 @@ final class LiveWindowUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchArguments = ["--userdir", sandbox.path, "--add-folder", media.path]
+        app.launchArguments.append("--disable-headless")
         app.launch()
         defer { app.terminate() }
         let grid = app.scrollViews["grid.photos"]
         XCTAssertTrue(grid.images.firstMatch.waitForExistence(timeout: 15))
-        app.typeKey(",", modifierFlags: .command)
-        let tab = app.buttons["Automation"]
-        XCTAssertTrue(tab.waitForExistence(timeout: 10))
-        tab.click()
-        let allow = app.descendants(matching: .any)["automation.allow"].firstMatch
-        XCTAssertTrue(allow.waitForExistence(timeout: 5))
-        allow.click()
+        func toggleAutomation() {
+            app.activate()
+            app.typeKey(",", modifierFlags: .command)
+            let tab = app.buttons["Automation"]
+            XCTAssertTrue(tab.waitForExistence(timeout: 10))
+            tab.click()
+            let allow = app.descendants(matching: .any)["automation.allow"].firstMatch
+            XCTAssertTrue(allow.waitForExistence(timeout: 5))
+            allow.click()
+            app.typeKey("w", modifierFlags: .command)
+        }
         let directory = sandbox.appendingPathComponent("connection")
         let record = directory.appendingPathComponent("agent-connection.json").path
         for _ in 0..<50 where !fm.fileExists(atPath: record) { Thread.sleep(forTimeInterval: 0.1) }
-        XCTAssertTrue(fm.fileExists(atPath: record))
-        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(fm.fileExists(atPath: record), "Live MCP must be available before opening Settings")
 
         @discardableResult
-        func call(_ tool: String, path: String? = nil, mcp: Bool = false) throws -> [String: Any] {
-            let args = path.map { ["path": $0] } ?? [:]
+        func call(_ tool: String, _ args: [String: Any] = [:]) throws -> [String: Any] {
             let task = Process()
             task.executableURL = client
             task.environment = ["SPECTRUM_TEST_DIR": directory.path]
-            let input = Pipe(), output = Pipe()
+            task.arguments = ["mcp", "--automation-read-root", media.path]
+            let input = Pipe()
             task.standardInput = input
+            // A PNG result can exceed pipe capacity while waiting for termination.
+            let url = sandbox.appendingPathComponent(UUID().uuidString)
+            try Data().write(to: url)
+            defer { try? fm.removeItem(at: url) }
+            let output = try FileHandle(forWritingTo: url)
+            defer { try? output.close() }
             task.standardOutput = output
-            let read = ["--automation-read-root", media.path]
-            let payload = try JSONSerialization.data(withJSONObject: ["tool": tool, "arguments": args] as [String: Any])
-            task.arguments = mcp ? ["mcp"] + read :
-                ["run", "--live"] + read + ["--tool", String(decoding: payload, as: UTF8.self)]
             try task.run()
             defer { if task.isRunning { task.terminate() } }
-            if mcp {
-                let request: [String: Any] = ["jsonrpc":"2.0", "id":1, "method":"tools/call",
-                    "params":["name": tool, "arguments": args] as [String: Any]]
-                try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
-            }
+            let request: [String: Any] = ["jsonrpc":"2.0", "id":1, "method":"tools/call",
+                "params":["name": tool, "arguments": args] as [String: Any]]
+            try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
             try input.fileHandleForWriting.close()
             for _ in 0..<100 where task.isRunning { Thread.sleep(forTimeInterval: 0.1) }
-            XCTAssertFalse(task.isRunning)
+            guard !task.isRunning else { throw URLError(.timedOut) }
             XCTAssertEqual(task.terminationStatus, 0)
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            XCTAssertEqual(reply["id"] as? Int, 1)
             XCTAssertNil(reply["error"])
-            guard mcp else { return reply }
             let result = try XCTUnwrap(reply["result"] as? [String: Any])
-            XCTAssertNotEqual(result["isError"] as? Bool, true, "\(result)")
+            XCTAssertNotEqual(result["isError"] as? Bool, true, "\(tool): \(result)")
             let content = try XCTUnwrap(result["content"] as? [[String: Any]])
+            if let png = content.first?["data"] as? String {
+                return ["png": try XCTUnwrap(Data(base64Encoded: png))]
+            }
             let text = try XCTUnwrap(content.first?["text"] as? String)
             return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
         }
 
-        try call("library_show", path: "photo_01.jpg")
+        func preview() throws -> Data {
+            try XCTUnwrap(call("render_preview", ["max_side":320])["png"] as? Data)
+        }
+
+        try call("library_show", ["path":"photo_01.jpg"])
         XCTAssertTrue(app.buttons["detail.crop"].waitForExistence(timeout: 10))
-        let before = try XCTUnwrap(call("ui_inspect", mcp: true)["inspector"] as? Bool)
+        let restore = app.buttons["detail.restore"]
+        XCTAssertFalse(restore.exists)
+        let original = try preview()
+        try call("command_run", ["id":"image.rotateRight"])
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(try preview(), original)
+        try call("command_run", ["id":"edit.undo"])
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(try preview(), original)
+        try call("command_run", ["id":"crop.begin"])
+        XCTAssertTrue(app.buttons["Apply"].waitForExistence(timeout: 5))
+        try call("command_run", ["id":"crop.cancel"])
+        XCTAssertTrue(app.buttons["Apply"].waitForNonExistence(timeout: 5))
+        let before = try XCTUnwrap(call("ui_inspect")["inspector"] as? Bool)
         app.buttons["detail.inspectorToggle"].click()
         XCTAssertEqual(try call("ui_inspect")["inspector"] as? Bool, !before)
-        XCTAssertEqual(try call("ui_inspect", mcp: true)["inspector"] as? Bool, !before)
-        try call("library_show", path: "video_01.mp4", mcp: true)
+        try call("library_show", ["path":"video_01.mp4"])
         XCTAssertTrue(app.buttons["video.playPause"].waitForExistence(timeout: 10))
         try call("library_back")
         XCTAssertTrue(grid.images.firstMatch.waitForExistence(timeout: 10))
+        try call("import_scan", ["folder":"."])
+        let close = app.buttons["import.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertEqual(try call("ui_inspect")["imports"] as? Bool, true)
+        try call("desktop_action", ["action":"closeImports"])
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(try call("ui_inspect")["imports"] as? Bool, false)
+
+        app.terminate()
+        // Termination can leave a stale discovery file. Test whether a new one appears.
+        if fm.fileExists(atPath: record) { try fm.removeItem(atPath: record) }
+        app.launchArguments = ["--userdir", sandbox.path, "--disable-headless", "--disable-mcp"]
+        app.launch()
+        XCTAssertTrue(app.buttons["toolbar.import"].waitForExistence(timeout: 15))
+        XCTAssertFalse(fm.fileExists(atPath: record), "--disable-mcp must suppress the listener")
+        toggleAutomation()
+        XCTAssertEqual(try call("ui_inspect")["window"] as? Bool, true)
+        toggleAutomation()
+        XCTAssertFalse(fm.fileExists(atPath: record))
+        app.terminate()
+        app.launchArguments = ["--userdir", sandbox.path, "--disable-headless"]
+        app.launch()
+        XCTAssertTrue(app.buttons["toolbar.import"].waitForExistence(timeout: 15))
+        XCTAssertEqual(try call("ui_inspect")["window"] as? Bool, true)
+
     }
 }
 #endif

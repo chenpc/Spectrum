@@ -219,9 +219,14 @@ extension SessionHost {
 
   private func sidebarFor(_ folder: String, root: AutomationRoot) throws -> String {
     if !isWindow { return root.path }
+    // Match AutomationRoot's spelling of system aliases such as /private/var.
+    // Keep the original sidebar key for SwiftData selection.
     let roots = session.mountedRoots + [session.sidebarRoot].compactMap { $0 }
     guard
-      let sidebar = roots.filter({ folder == $0 || folder.hasPrefix($0 == "/" ? "/" : $0 + "/") })
+      let sidebar = roots.filter({ key in
+        let path = URL(fileURLWithPath: key).standardizedFileURL.path
+        return folder == path || folder.hasPrefix(path == "/" ? "/" : path + "/")
+      })
         .max(by: { $0.count < $1.count })
     else {
       throw SessionError("Add this folder to the desktop sidebar first")

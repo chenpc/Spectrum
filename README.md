@@ -105,4 +105,12 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for prerequisites, build options,
 
 ## CLI and MCP
 
+Spectrum starts as a background MCP host by default. Use `--disable-headless` to open the GUI and `--disable-mcp` to start without the listener. With both flags you get the GUI alone. With only `--disable-mcp` there is no window or service, so the process exits.
+
+The listener uses loopback. The app remembers folders and port selected in **Settings → Automation**. The default agent folder is `~/Documents/ArtCraft/Agents/Spectrum`. Connect using `spectrum-cli mcp` with matching root flags. The separate `mcp --headless` command creates a private session.
+
+Run `./test.sh` for MCP scenarios, an isolated background launch and non-GUI native tests. The default run creates no windows and needs no UI automation permission. Use `./test.sh --gui` for hosted views and XCUITest.
+
+Run `./test.sh --mcp` for isolated headless and Live MCP scenarios. Use `./test.sh --mcp --gui` to also launch the macOS app and check the visible controls. The latter requires an unlocked desktop and may prompt for UI automation permission.
+
 See [Spectrum Session](docs/SESSION.md) for CLI, headless and live MCP control, media selection, photo edits, video frame previews, permissions and tests.

@@ -455,9 +455,10 @@ extension SpectrumSessionTests {
     }
 }
 
+#if !SPECTRUM_HEADLESS_TESTS
 @MainActor
 final class SessionPlayerViewTests: XCTestCase {
-    func send(_ command: String, params: JSONObject = [:], mcp: Bool,
+    func send(_ command: String, params: JSONObject = [:],
               owner: WindowSession, folder: URL, client: String?) async throws {
         let arguments: JSONObject = ["id": command, "params": params]
         let discovery = folder.appendingPathComponent("connection")
@@ -472,16 +473,12 @@ final class SessionPlayerViewTests: XCTestCase {
         let input = Pipe(), output = Pipe()
         process.standardInput = input
         process.standardOutput = output
-        let json = String(decoding: try JSONSerialization.data(withJSONObject: arguments), as: UTF8.self)
-        process.arguments = mcp ? ["mcp"] + read :
-            ["run", "--live"] + read + ["--command", json]
+        process.arguments = ["mcp"] + read
         try process.run()
         defer { if process.isRunning { process.terminate() } }
-        if mcp {
-            let request: JSONObject = ["jsonrpc":"2.0", "id":1, "method":"tools/call",
-                "params":["name":"command_run", "arguments":arguments]]
-            try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
-        }
+        let request: JSONObject = ["jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":["name":"command_run", "arguments":arguments]]
+        try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
         try input.fileHandleForWriting.close()
         for _ in 0..<500 where process.isRunning { try await Task.sleep(for: .milliseconds(20)) }
         guard !process.isRunning else { throw SessionError("Live client timed out") }
@@ -489,10 +486,9 @@ final class SessionPlayerViewTests: XCTestCase {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? JSONObject)
         XCTAssertNil(reply["error"])
-        if mcp {
-            let result = try XCTUnwrap(reply["result"] as? JSONObject)
-            XCTAssertNotEqual(result["isError"] as? Bool, true, "\(result)")
-        }
+        XCTAssertEqual(reply["id"] as? Int, 1)
+        let result = try XCTUnwrap(reply["result"] as? JSONObject)
+        XCTAssertNotEqual(result["isError"] as? Bool, true, "\(result)")
     }
 
     func testLiveSeekReachesThePausedPlayerWithoutWritingXMP() async throws {
@@ -531,8 +527,8 @@ final class SessionPlayerViewTests: XCTestCase {
             XCTAssertTrue(endpoint.enabled, endpoint.status)
         }
         defer { endpoint.detach(control) }
-        try await send("gyro.set", params: ["smooth":0.5], mcp: false, owner: control, folder: folder, client: client)
-        try await send("video.seek", params: ["seconds":3], mcp: true, owner: control, folder: folder, client: client)
+        try await send("gyro.set", params: ["smooth":0.5], owner: control, folder: folder, client: client)
+        try await send("video.seek", params: ["seconds":3], owner: control, folder: folder, client: client)
         func findPlayer(_ view: NSView) -> VideoPlayerNSView? {
             if let player = view as? VideoPlayerNSView { return player }
             for child in view.subviews {
@@ -547,7 +543,7 @@ final class SessionPlayerViewTests: XCTestCase {
         let player = try XCTUnwrap(findPlayer(host))
         XCTAssertEqual(player.currentTime, 3, accuracy: 0.25)
         XCTAssertTrue(player.isPaused)
-        try await send("video.seek", params: ["seconds":5], mcp: false, owner: control, folder: folder, client: client)
+        try await send("video.seek", params: ["seconds":5], owner: control, folder: folder, client: client)
         for _ in 0..<100 where abs(player.currentTime - 5) > 0.25 {
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -557,6 +553,7 @@ final class SessionPlayerViewTests: XCTestCase {
         player.stop()
     }
 }
+#endif
 
 extension SpectrumSessionTests {
     func testHLGSessionJPEG() throws {
@@ -772,12 +769,13 @@ extension SpectrumSessionTests {
     }
 }
 
+#if !SPECTRUM_HEADLESS_TESTS
 extension SessionPlayerViewTests {
     func testRemotePlayAndCropChangeHostedPhotoOverlay() async throws {
         try await verifyHostedOverlay(client: nil)
     }
 
-    func testCLIAndMCPChangeHostedPhotoOverlay() async throws {
+    func testMCPChangesHostedPhotoOverlay() async throws {
         guard let client = ProcessInfo.processInfo.environment["SPECTRUM_SMOKE_CLIENT"] else {
             throw XCTSkip("Set SPECTRUM_SMOKE_CLIENT to the SESSION_SMOKE client")
         }
@@ -825,13 +823,13 @@ extension SessionPlayerViewTests {
         defer { control.detach(owner) }
         XCTAssertFalse(hasOverlay(host))
         XCTAssertEqual(try owner.invoke("ui_inspect", args: [:])["visible"] as? String, id)
-        try await send("livePhoto.play", mcp: false, owner: owner, folder: folder, client: client)
+        try await send("livePhoto.play", owner: owner, folder: folder, client: client)
         for _ in 0..<100 where !hasOverlay(host) {
             try await Task.sleep(for: .milliseconds(30))
             host.layoutSubtreeIfNeeded()
         }
         XCTAssertTrue(hasOverlay(host))
-        try await send("crop.begin", mcp: true, owner: owner, folder: folder, client: client)
+        try await send("crop.begin", owner: owner, folder: folder, client: client)
         for _ in 0..<100 where hasOverlay(host) {
             try await Task.sleep(for: .milliseconds(30))
             host.layoutSubtreeIfNeeded()
@@ -840,7 +838,11 @@ extension SessionPlayerViewTests {
         XCTAssertNotNil(try owner.host.session.document().draft)
         XCTAssertFalse(fm.fileExists(atPath: image.appendingPathExtension("xmp").path))
     }
+}
+#endif
 
+extension SpectrumSessionTests {
+    @MainActor
     func testWindowNavigationAndImportIsolation() throws {
         let first = WindowSession()
         let second = WindowSession()
@@ -960,8 +962,8 @@ extension SpectrumSessionTests {
     }
 }
 
-extension SpectrumSessionTests {
-    @MainActor
+#if !SPECTRUM_HEADLESS_TESTS
+extension SessionPlayerViewTests {
     func testWindowImportAndDesktopRequestPermissions() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("SpectrumUITests/E2EFixtures")
@@ -985,5 +987,98 @@ extension SpectrumSessionTests {
         XCTAssertEqual(owner.gridRequest?.action, "trash")
         owner.revoke()
         XCTAssertNil(owner.gridRequest)
+    }
+}
+#endif
+
+extension SpectrumSessionTests {
+    @MainActor
+    func testDesktopAutomationDefaultsAndRememberedAccess() throws {
+        let fm = FileManager.default
+        let suite = "Spectrum.AutomationTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let endpoint = tmp.appendingPathComponent("connection")
+        let folder = tmp.appendingPathComponent("Agents")
+        let custom = tmp.appendingPathComponent("Custom")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? fm.removeItem(at: tmp)
+        }
+        func control(_ flag: Bool = false) -> DesktopControl {
+            DesktopControl(directory: endpoint, preferences: defaults, defaultFolder: folder, enableMCP: flag)
+        }
+        for mcp in [true, false] {
+            for headless in [true, false] {
+                var args = ["Spectrum"]
+                if !mcp { args.append("--disable-mcp") }
+                if !headless { args.append("--disable-headless") }
+                let launch = AppLaunchArgs(args: args)
+                XCTAssertEqual(launch.enableMCP, mcp)
+                XCTAssertEqual(launch.headless, headless)
+            }
+        }
+        XCTAssertTrue(AppLaunchArgs(args: ["Spectrum", "--add-folder", "--disable-mcp"]).enableMCP)
+        XCTAssertFalse(AppLaunchArgs(args: ["Spectrum", "--disable-mcp", "--enable-mcp"]).enableMCP)
+        defaults.set(true, forKey: "enabled") // Stale preferences must not silently opt in.
+        let window = WindowSession()
+        let ordinary = control()
+        ordinary.attach(window)
+        XCTAssertFalse(ordinary.enabled)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        XCTAssertThrowsError(try SessionEndpoint.discover(in: endpoint))
+        ordinary.detach(window)
+        let first = control(true)
+        first.attach(window)
+        XCTAssertTrue(first.enabled, first.status)
+        XCTAssertEqual(window.host.reads.first?.path, folder.standardizedFileURL.path)
+        XCTAssertTrue(window.host.reads.first === window.host.write)
+        let token = try SessionEndpoint.discover(in: endpoint).tokenPath
+        let initialKey = try Data(contentsOf: URL(fileURLWithPath: token))
+        let other = WindowSession()
+        first.attach(other)
+        XCTAssertTrue(other.host.reads.isEmpty)
+        first.detach(other)
+        XCTAssertTrue(first.enabled)
+        first.detach(window)
+        XCTAssertFalse(fm.fileExists(atPath: token))
+        XCTAssertTrue(first.controlRequested)
+
+        let next = control(true)
+        next.attach(other)
+        XCTAssertTrue(next.enabled, next.status)
+        XCTAssertNotEqual(try Data(contentsOf: URL(fileURLWithPath: token)), initialKey)
+        try fm.createDirectory(at: custom, withIntermediateDirectories: true)
+        next.setFolder(custom.path, read: true)
+        next.setFolder("", read: false)
+        XCTAssertNil(other.host.write)
+        next.configure(false)
+        next.detach(other)
+
+        let disabled = control()
+        disabled.attach(window)
+        XCTAssertFalse(disabled.enabled)
+        XCTAssertFalse(fm.fileExists(atPath: token))
+        XCTAssertEqual(disabled.readFolder, custom.path)
+        XCTAssertTrue(disabled.writeFolder.isEmpty)
+        disabled.configure(true)
+        XCTAssertEqual(window.host.reads.first?.path, custom.standardizedFileURL.path)
+        XCTAssertNil(window.host.write)
+        disabled.detach(window)
+        try fm.removeItem(at: custom)
+
+        XCTAssertFalse(control().controlRequested)
+        let missing = control(true)
+        missing.attach(window)
+        XCTAssertFalse(missing.enabled)
+        XCTAssertTrue(window.host.reads.isEmpty)
+        XCTAssertNil(window.host.write)
+        missing.setFolder("", read: true)
+        missing.detach(window)
+        let cleared = control(true)
+        cleared.attach(window)
+        XCTAssertFalse(cleared.enabled)
+        XCTAssertFalse(fm.fileExists(atPath: token))
+        cleared.detach(window)
     }
 }

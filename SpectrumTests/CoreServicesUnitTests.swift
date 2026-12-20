@@ -221,6 +221,7 @@ final class CoreServicesUnitTests: XCTestCase {
     }
 }
 
+#if !SPECTRUM_HEADLESS_TESTS
 // MARK: - TextInputFocusMonitor
 
 @MainActor
@@ -264,3 +265,4 @@ final class TextInputFocusMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.isTextInputActive)
     }
 }
+#endif

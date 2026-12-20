@@ -31,6 +31,7 @@ final class ImportFlowUITests: XCTestCase {
             "--userdir", userDir.path,
             "--add-folder", fixturesDir.path,
         ]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
     }
 
@@ -226,6 +227,7 @@ final class ImportFlowUITests: XCTestCase {
             // 每檔 2ms 人工延遲：1500 檔 → 匯入至少 3 秒，進度條可觀測
             "--import-throttle-ms", "2",
         ]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
     }
 

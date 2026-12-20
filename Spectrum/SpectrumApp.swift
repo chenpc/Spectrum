@@ -125,6 +125,42 @@ final class TextInputFocusMonitor {
 }
 
 @main
+enum SpectrumEntry {
+    @MainActor
+    static func main() {
+        let args = AppLaunchArgs.shared
+        guard args.headless else {
+            SpectrumApp.main()
+            return
+        }
+        guard args.enableMCP else {
+            FileHandle.standardError.write(Data("Headless mode with MCP disabled has no work. Use --disable-headless to open the GUI.\n".utf8))
+            return
+        }
+
+        // Do not initialize SwiftUI, open SwiftData, or acquire the library lock.
+        let owner = WindowSession()
+        owner.host = SessionHost()
+        let control = DesktopControl.shared
+        control.attach(owner)
+        guard control.enabled else {
+            FileHandle.standardError.write(Data("Cannot start MCP: \(control.status)\n".utf8))
+            exit(1)
+        }
+        let signals = [SIGINT, SIGTERM].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler {
+                control.detach(owner)
+                exit(0)
+            }
+            source.resume()
+            return source
+        }
+        withExtendedLifetime(signals) { dispatchMain() }
+    }
+}
+
 struct SpectrumApp: App {
     let container: ModelContainer
 

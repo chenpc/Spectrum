@@ -77,11 +77,19 @@ with tempfile.TemporaryDirectory() as tmp:
         call(live, "library_select", paths=["richexif.jpg"])
         visible = call(live, "library_show")["document"]["id"]
         assert call(live, "ui_inspect")["visible"] == visible
-        direct = [binaries / "client", "run", "--live", *cli[2:]]
-        current = json.loads(subprocess.check_output([*direct, "--tool", '{"tool":"ui_inspect"}']))
-        assert current["visible"] == visible
-        changed = json.loads(subprocess.check_output([*direct, "--command", '{"id":"view.actualSize"}']))
-        assert changed["document"]["actualSize"]
+        if "--mcp" in sys.argv[2:]:
+            peer = start(*cli)
+            try:
+                assert call(peer, "ui_inspect")["visible"] == visible
+                assert call(peer, "command_run", id="view.actualSize")["document"]["actualSize"]
+            finally:
+                stop(peer)
+        else:
+            direct = [binaries / "client", "run", "--live", *cli[2:]]
+            current = json.loads(subprocess.check_output([*direct, "--tool", '{"tool":"ui_inspect"}']))
+            assert current["visible"] == visible
+            changed = json.loads(subprocess.check_output([*direct, "--command", '{"id":"view.actualSize"}']))
+            assert changed["document"]["actualSize"]
         assert call(live, "doc_inspect")["document"]["actualSize"]
         call(live, "command_run", id="view.fit")
         assert call(live, "ui_set", diagnostics=False)["diagnostics"] is False

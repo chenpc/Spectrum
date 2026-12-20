@@ -77,20 +77,43 @@ build/spectrum-cli mcp --server --automation-read-root "$PWD/SpectrumUITests/E2E
 
 伺服器只監聽 IPv4 loopback。握手完成後才接受 JSON Lines。連線資訊與憑證存放在 `~/Library/Application Support/Spectrum/Automation/Headless`，與桌面視窗分開。同時只能有一個行程持有該目錄。關閉用戶端不會關閉 Session，伺服器收到 Ctrl+C 或 SIGTERM 才清理連線資訊並離開。`--server` 不會切換到其他 Session。
 
-## Live MCP
+## Spectrum 啟動與 MCP 連線
 
-1. 在欲控制的 Spectrum 視窗開啟 Settings → Automation。選擇讀取和寫入資料夾。可只選一個方向。兩者都沒選時，首次啟用會建立 `~/Documents/ArtCraft/Agents/Spectrum` 作為兩者的預設位置。
-2. 開啟 Allow control of this window。預設使用系統分配的連接埠，限定 IPv4 loopback。視窗關閉或停用控制時撤銷連線。新視窗不會自動繼承權限。
-3. 以 stdio 啟動下列命令。請將目錄換成設定頁顯示的完整路徑，未授權的方向不要帶入旗標。
+| Spectrum 啟動參數 | GUI | MCP |
+| --- | --- | --- |
+| 無 | 不開視窗，不載入 SwiftData 圖庫 | 背景 Session |
+| `--disable-headless` | 顯示 | 控制桌面視窗 |
+| `--disable-mcp` | 不開視窗 | 不啟動服務，程式直接結束 |
+| `--disable-headless --disable-mcp` | 顯示 | 啟動時關閉 |
+
+兩個旗標各自生效且不寫入偏好設定。舊的 `--enable-mcp` 已不需要。GUI 模式可在 Settings → Automation 切換當次連線。啟動旗標只對新行程生效。
 
 ```sh
-build/spectrum-cli mcp --when-closed error \
-  --automation-read-root /absolute/input --automation-write-root /absolute/output
+./build.sh
+app=build/DerivedData/Build/Products/Debug/Spectrum.app/Contents/MacOS/Spectrum
+"$app"                         # 背景 MCP，Ctrl+C 結束
+# 或改用下列方式開啟視窗
+"$app" --disable-headless
 ```
+
+開發腳本 `./run.sh` 也會轉交兩個旗標，執行前會先結束同名的 Spectrum 行程。`./build.sh -o` 會明確要求開啟 GUI。背景和 GUI 共用同一個 App 連線位置，同時只能由一個行程持有。背景執行時 `ui_inspect.window` 為 false，不能使用原生視窗動作。`spectrum-cli mcp --headless` 則建立獨立 Session，不會連到已啟動的 App。`--server` 用於獨立的 `serve --tcp` 服務。
+
+MCP 僅監聽 IPv4 loopback，預設由系統分配連接埠。首次啟用會建立 `~/Documents/ArtCraft/Agents/Spectrum`，只將此目錄授權給用戶端讀寫。macOS 若要求存取「文件」，需要先允許才能使用預設目錄。
+
+開啟 App 後，以下命令會啟動 stdio 用戶端。若已自訂資料夾，請改用設定頁顯示的完整路徑，並省略未授權方向的旗標。
+
+```sh
+folder="$HOME/Documents/ArtCraft/Agents/Spectrum"
+build/spectrum-cli mcp --automation-read-root "$folder" --automation-write-root "$folder"
+```
+
+在設定頁關閉開關或關閉受控視窗會撤銷目前連線。連線啟用期間，切換到其他視窗不會轉移控制權。
+
+設定會記住連接埠及手動選擇的讀寫目錄。可用 Remove 分別取消讀取或寫入。移除兩者、已選目錄無法開啟或連接埠被佔用時，設定頁會顯示原因，修正後可按 Retry。MCP 工具無法修改這些設定。一般的 `--userdir` 測試啟動會隔離連線目錄，且不讀取日常桌面授權。
 
 MCP 每次呼叫重新讀取 `~/Library/Application Support/Spectrum/Automation/agent-connection.json`。同目錄的 `agent-control.token` 權限為 0600，雙方用 32 位元組 nonce 及 HMAC-SHA256 驗證。請勿分享 token。變更授權目錄後，舊參數會被拒絕。若收到 outcome unknown，請先檢查文件與輸出，避免重複操作。
 
-`--when-closed` 預設為 `error`。`launch` 嘗試開啟 CLI 旁或 Debug 建置目錄內的 Spectrum.app，仍須使用者自行啟用控制。`headless` 會固定使用該 MCP 行程的獨立 Session，直到重新啟動行程。Live 編輯在記憶體內進行，指定 `doc` 可操作背景文件，畫面不隨之切換。要寫入磁碟請明確呼叫 `doc_save` 或 `doc_export`。
+`--when-closed` 預設為 `error`。`launch` 嘗試開啟 CLI 旁或 Debug 建置目錄內的 Spectrum.app，新行程預設使用背景 MCP，不會替執行中的視窗切換開關。`headless` 會固定使用該 MCP 行程的獨立 Session，直到重新啟動行程。Live 編輯在記憶體內進行，指定 `doc` 可操作背景文件，畫面不隨之切換。要寫入磁碟請明確呼叫 `doc_save` 或 `doc_export`。
 
 ## 工作與匯出
 
@@ -145,7 +168,7 @@ MCP 會在背景進行預覽和匯出。`serve` 請在請求最外層加上 `id`
 
 ## 桌面、CLI 與 MCP 操作對照
 
-CLI 的 `--tool` 接受工具名稱與參數，MCP 用 `tools/call` 傳入同名工具。使用 Live 前，請在目標視窗啟用自動化，並讓用戶端的讀寫根目錄及順序與桌面授權一致。以下範例假設只有一個讀取根目錄，且該資料夾已加入側邊欄。
+CLI 的 `--tool` 接受工具名稱與參數，MCP 用 `tools/call` 傳入同名工具。使用 Live 前，請確認設定頁顯示監聽位址，並讓用戶端的讀寫根目錄及順序與桌面授權一致。以下範例假設只有一個讀取根目錄，且該資料夾已加入側邊欄。
 
 ```sh
 build/spectrum-cli run --live --automation-read-root /absolute/input \
@@ -169,22 +192,42 @@ build/spectrum-cli run --live --automation-read-root /absolute/input \
 
 `awaitingUser: true` 代表已提出請求。分享仍須選擇服務，網格檔案操作仍須在桌面確認。剪下、移到垃圾桶要求來源有讀寫授權，貼上要求目的地可寫。新增授權、裝置自動偵測、拖放匯入群組與系統對話框仍由使用者操作。
 
-## 驗證 SwiftUI、CLI 和 MCP 同步
+## MCP 操作測試
+
+| 指令 | 驗證範圍 |
+| --- | --- |
+| `./test.sh` | 先執行 MCP 情境，再以命令列啟動獨立的 Spectrum 測試 App，傳入 `--userdir` 並測試預設背景模式與 `--disable-mcp`。透過 CLI 的 `mcp` 模式確認連線、旋轉、復原和預覽。結束該測試行程後只執行不建立視窗的原生 XCTest。預設不執行 GUI 測試，也不需 UI 自動化授權。 |
+| `./test.sh --mcp` | 使用相同的 MCP 情境測試 Headless 與隔離的 Live WindowSession。這兩種測試不開啟桌面 App。另測試多個用戶端、TCP、取消、斷線和重新連線。 |
+| `./test.sh --coverage` | 跑預設無視窗測試，僅對 MCP 測試用的 CLI 和 WindowSession 宿主量測 LLVM coverage。加上 `--mcp` 可略過原生測試。不可搭配 `--gui` 或 `-t`。 |
+| `./test.sh --gui` | 執行原生視窗、SwiftUI 渲染、焦點、播放畫面與 SpectrumUITests。 |
+| `./test.sh --mcp --gui` | 跑完 MCP 情境後，再用隔離的 Spectrum App 視窗驗證畫面與 MCP 雙向同步。需要 macOS UI 自動化授權。 |
+| `./CLI/Tests/window.sh` | 只執行獨立 App 視窗測試。 |
+| `./CLI/Tests/live.sh` | 同時保留 CLI run --live 與 MCP 的互通檢查。 |
+
+`CLI/Tests/mcp_session.py` 透過 stdio 連上 MCP，執行初始化、工具探索和工具呼叫。測試會比對 `command_list` 和 `tools/list`，新增命令或工具時需要補上案例。輸出中的 `rejection only` 表示該模式只確認了拒絕行為，例如 Live 拒絕 `doc_select`。`job_cancel` 會使用 `jobs_list` 取得進行中的匯出工作 ID，確認取消後沒有殘留檔案或工作。`live.py` 另驗證 MCP 取消通知。Live 測試宿主沒有原生視窗，`desktop_action` 的成功操作由獨立 App 測試驗證。
+
+測試會檢查協定版本回覆、工具參數 schema、資源內容與錯誤碼，並用文件清單及作用中文件驗證切換和關閉。兩份文件交錯編輯和復原後，另開 MCP 行程讀回 XMP 並比對預覽，再測試重存、外部變更與另存。匯出案例透過 macOS 的 `sips` 解碼 BMP，取樣確認翻轉後的紅藍位置。讀寫權限分開測試，Headless 另驗證多個讀取目錄與符號連結限制。
+
+`build/coverage/mcp/` 包含 `report.txt`、`summary.json` 和 `html/index.html`。報告涵蓋 CLI 與 Session 的 11 個 Swift 檔案，不合併原生 XCTest，也不代表整個 App 的覆蓋率。正常結束或測試失敗時會移除該次測試的執行檔、媒體、連線資訊和 LLVM 原始資料。保留報告、`build/test.log`、Xcode 建置產物與編譯快取。
+
+案例包含多選、翻頁、搜尋、匯入、預覽像素尺寸、復原後 PNG 逐位元組比對、裁切草稿、Live Photo、影片與 Gyro、文件複製、XMP、匯出和路徑限制。測試資料和連線資訊皆放在暫存目錄，不使用日常桌面視窗的授權。
+
+## 原生元件與輸入事件測試
 
 在專案根目錄執行下列命令。首次建置 GyroCore 需要支援 Rust 2024 的 Cargo，Xcode 找不到 Cargo 時仍可使用預先建好的本專案產物。
 
 ```sh
 cargo build --manifest-path gyro-wrapper/Cargo.toml --release --locked
-./CLI/Tests/gui.sh
-./test.sh -u --adhoc
+./test.sh
+./test.sh --gui
 ```
 
-`gui.sh` 啟動獨立的 CLI 與 MCP 行程。測試用戶端只從暫存目錄取得連線資訊，避免連到使用者正在工作的視窗。測試宿主使用 NSWindow、PhotoDetailView 與原生播放器，檢查播放圖層、裁切狀態、影片時間和暫停狀態。GyroCore 測試從建置好的 App 載入動態函式庫，預設在測試影片加入合成 CAMM 軌道，亦可用 `SPECTRUM_GYRO_VIDEO` 指定內含陀螺儀資料的影片。
+`./test.sh --gui` 會先透過 `CLI/Tests/gui.sh` 測試原生視窗。測試用戶端只從暫存目錄取得連線資訊，避免連到使用者正在工作的視窗。測試宿主使用 NSWindow、PhotoDetailView 與原生播放器，檢查播放圖層、裁切狀態、影片時間和暫停狀態。背景測試中的 GyroCore 測試從建置好的 App 載入動態函式庫，預設在測試影片加入合成 CAMM 軌道，亦可用 `SPECTRUM_GYRO_VIDEO` 指定內含陀螺儀資料的影片。
 
-`test.sh -u --adhoc` 執行完整 XCUITest，適合沒有開發團隊憑證的本機環境。macOS 要求驗證時，須在解鎖的桌面上核准「Enable UI Automation」。可用 `/usr/bin/automationmodetool` 查詢狀態。測試腳本不會修改系統驗證政策。
+`./test.sh --gui` 接著以本機簽署執行完整 XCUITest。使用 `./test.sh --gui -t AppLaunchTests` 可單獨執行指定的 XCUITest。舊的 `-u` 和 `--ui` 請改用 `--gui`。macOS 要求驗證時，須在解鎖的桌面上核准「Enable UI Automation」。可用 `/usr/bin/automationmodetool` 查詢狀態。測試腳本不會修改系統驗證政策。
 
 ### 獨立 App 視窗的雙向驗證
 
-執行 `./CLI/Tests/window.sh` 可單獨跑 `LiveWindowUITests`。這組測試使用獨立建置目錄，只有此測試版本帶有 `SPECTRUM_UI_LIVE`。測試建立暫存照片與影片副本，預填唯讀根目錄及獨立的連線目錄，仍由 XCUITest 在設定頁點選授權開關。一般版不會預填這些路徑。
+執行 `./CLI/Tests/window.sh` 可單獨跑 `LiveWindowUITests`。這組測試使用獨立建置目錄，只有此測試版本帶有 `SPECTRUM_UI_LIVE`。測試建立暫存照片與影片副本，預填唯讀根目錄及獨立的連線目錄，每次都以 `--disable-headless` 開啟視窗。XCUITest 第二次啟動另加 `--disable-mcp`，確認未啟用，測試手動開關後再移除該旗標重啟驗證連線。一般版不會預填這些路徑。
 
-測試從 CLI 開啟照片並檢查裁切按鈕，在 GUI 切換資訊面板後由 CLI 與 MCP 讀回狀態，再從 MCP 切換影片並檢查播放按鈕，最後透過 CLI 回到網格。這項測試使用另一個建置配置，請與 `./test.sh -u --adhoc` 依序執行，避免兩組測試同時控制桌面。
+測試從 MCP 開啟照片、旋轉、復原及進出裁切，檢查預覽及畫面控制項。由 GUI 切換資訊面板後，MCP 讀回狀態、切換影片、回到網格並掃描與關閉匯入面板。這項測試使用另一個建置配置，請與 `./test.sh --gui` 依序執行，避免兩組測試同時控制桌面。

@@ -40,6 +40,7 @@ final class GridInteractionUITests: XCTestCase {
             "--add-folder", workDir.path,
             "--log-stdout",
         ]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
     }
 

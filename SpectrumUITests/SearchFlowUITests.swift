@@ -24,6 +24,7 @@ final class SearchFlowUITests: XCTestCase {
             "--userdir", userDir.path,
             "--add-folder", fixturesDir.path,
         ]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
     }
 

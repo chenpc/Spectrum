@@ -18,6 +18,7 @@ final class BenchmarkUITests: XCTestCase {
 
         let tmpLib = NSTemporaryDirectory() + "spectrum-bench-\(UUID().uuidString)"
         app.launchArguments = ["--spectrum-library", tmpLib, "--add-folder", testDir.path]
+        app.launchArguments += ["--disable-headless", "--disable-mcp"]
         app.launch()
 
         // Wait for the grid to appear (folder is auto-selected via --add-folder)

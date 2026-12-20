@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Usage:
 ///   ./Spectrum.app/Contents/MacOS/Spectrum \
-///       --userdir /tmp/spectrum-test-XXXX \
+///       --disable-headless --userdir /tmp/spectrum-test-XXXX \
 ///       --add-folder /Volumes/home/Photos/2014
 ///
 /// `--userdir` 指向一個由 `mktemp -d` 建立的乾淨目錄，
@@ -30,13 +30,18 @@ final class AppLaunchArgs: Sendable {
     /// When true, `Log.info/debug` also writes to stdout for easy shell capture.
     let logToStdout: Bool
 
-    private init() {
-        let args = CommandLine.arguments
+    /// The two switches are independent and apply only to this process.
+    let enableMCP: Bool
+    let headless: Bool
+
+    init(args: [String] = CommandLine.arguments) {
         var userDir: URL? = nil
         var folder: URL? = nil
         var importSource: URL? = nil
         var importThrottleMs: Int? = nil
         var stdout = false
+        var mcp = true
+        var headless = true
 
         var i = 1
         while i < args.count {
@@ -67,6 +72,10 @@ final class AppLaunchArgs: Sendable {
             } else if arg == "--import-throttle-ms" {
                 i += 1
                 if i < args.count { importThrottleMs = Int(args[i]) }
+            } else if arg == "--disable-mcp" {
+                mcp = false
+            } else if arg == "--disable-headless" {
+                headless = false
             } else if arg == "--log-stdout" {
                 stdout = true
             }
@@ -78,5 +87,7 @@ final class AppLaunchArgs: Sendable {
         self.importSource = importSource
         self.importThrottleMs = importThrottleMs
         self.logToStdout = stdout
+        self.enableMCP = mcp
+        self.headless = headless
     }
 }

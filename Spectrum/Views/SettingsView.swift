@@ -387,21 +387,29 @@ private struct AutomationSettingsTab: View {
     var body: some View {
         Form {
             Section("Local MCP") {
-                Toggle("Allow control of this window", isOn: Binding(
-                    get: { control.enabled }, set: { control.configure($0) }))
+                Toggle("Enable Live MCP for this session", isOn: Binding(
+                    get: { control.controlRequested }, set: { control.configure($0) }))
                     .accessibilityIdentifier("automation.allow")
                 Text(control.status).textSelection(.enabled)
+                if control.controlRequested && !control.enabled {
+                    Button("Retry") { control.configure(true) }
+                }
                 TextField("Port (0 for automatic)", value: Binding(
                     get: { control.port }, set: { control.setPort($0) }), format: .number.grouping(.never))
             }
             Section("Agent folders") {
-                Text("Clients can read images, edit documents in memory and create XMP and PNG files in these folders. Access ends when the window closes.")
+                Text("Local clients can control one window and access the folders below. Spectrum remembers the folders. Launch with --disable-mcp to start without control.")
                 ForEach([true, false], id: \.self) { read in
                     let path = read ? control.readFolder : control.writeFolder
-                    Button(read ? "Choose read folder…" : "Choose write folder…") { control.choose(read: read) }
+                    HStack {
+                        Button(read ? "Choose read folder…" : "Choose write folder…") { control.choose(read: read) }
+                        if !path.isEmpty {
+                            Button("Remove") { control.setFolder("", read: read) }
+                        }
+                    }
                     Text(path.isEmpty ? "Not selected" : path).font(.caption).textSelection(.enabled)
                 }
-                Text("If neither folder is selected, enabling control creates Documents/ArtCraft/Agents/Spectrum for both.")
+                Text("First launch uses Documents/ArtCraft/Agents/Spectrum. Removing both folders stops access.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)

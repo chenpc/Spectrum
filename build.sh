@@ -96,5 +96,5 @@ fi
 
 if [ "$OPEN" -eq 1 ]; then
     echo "==> Opening $APP_NAME.app..."
-    open "$APP_PATH"
+    open "$APP_PATH" --args --disable-headless
 fi

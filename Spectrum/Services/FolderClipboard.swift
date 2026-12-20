@@ -17,6 +17,12 @@ struct ClipboardFiles: Sendable {
 
 @Observable @MainActor
 final class FolderClipboard {
+    private let publish: @MainActor ([String]) -> Void
+
+    init(publish: @escaping @MainActor ([String]) -> Void = FolderClipboard.writeToSystemPasteboard) {
+        self.publish = publish
+    }
+
     private(set) var content: ClipboardFolder?
     private(set) var files: ClipboardFiles?
     var hasContent: Bool { content != nil || files != nil }
@@ -24,25 +30,25 @@ final class FolderClipboard {
     func copy(path: String, bookmarkData: Data) {
         content = ClipboardFolder(sourcePath: path, bookmarkData: bookmarkData, isCut: false)
         files = nil
-        writeToSystemPasteboard(paths: [path])
+        publish([path])
     }
 
     func cut(path: String, bookmarkData: Data) {
         content = ClipboardFolder(sourcePath: path, bookmarkData: bookmarkData, isCut: true)
         files = nil
-        writeToSystemPasteboard(paths: [path])
+        publish([path])
     }
 
     func copyFiles(paths: [String], bookmarkData: Data) {
         files = ClipboardFiles(paths: paths, bookmarkData: bookmarkData, isCut: false)
         content = nil
-        writeToSystemPasteboard(paths: paths)
+        publish(paths)
     }
 
     func cutFiles(paths: [String], bookmarkData: Data) {
         files = ClipboardFiles(paths: paths, bookmarkData: bookmarkData, isCut: true)
         content = nil
-        writeToSystemPasteboard(paths: paths)
+        publish(paths)
     }
 
     func clear() {
@@ -50,7 +56,7 @@ final class FolderClipboard {
         files = nil
     }
 
-    private func writeToSystemPasteboard(paths: [String]) {
+    private static func writeToSystemPasteboard(_ paths: [String]) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects(paths.map { URL(fileURLWithPath: $0) as NSURL })

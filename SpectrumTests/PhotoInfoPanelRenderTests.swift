@@ -2,6 +2,7 @@ import XCTest
 import SwiftUI
 @testable import Spectrum
 
+#if !SPECTRUM_HEADLESS_TESTS
 /// Renders `PhotoInfoPanel` (and related metadata views) through an `NSHostingView`
 /// so SwiftUI evaluates the full body — including the camera / exposure / lens-spec /
 /// technical / location / video sections that are gated on EXIF/metadata being present.
@@ -173,3 +174,4 @@ final class PhotoInfoPanelRenderTests: XCTestCase {
         render(PhotoInfoPanel(item: item, isHDR: true))
     }
 }
+#endif
