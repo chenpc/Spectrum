@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 final class FolderClipboardUnitTests: XCTestCase {
 
-    private var clipboard: FolderClipboard { FolderClipboard.shared }
+    private let clipboard = FolderClipboard()
 
     override func setUp() {
         super.setUp()

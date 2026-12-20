@@ -5,43 +5,85 @@ import AVFoundation
 // MARK: - PhotoDetailView
 
 struct PhotoDetailView: View {
-    @Binding var photo: PhotoItem
-    @Binding var showInspector: Bool
-    @Binding var isHDR: Bool
-    var viewModel: LibraryViewModel?
+    let windowSession: WindowSession
+    private var session: SpectrumSession {
+        get { windowSession.host.session }
+        nonmutating set { windowSession.host.session = newValue }
+    }
+    let photo: PhotoItem
+    private var showInspector: Bool {
+        get { session.inspectorVisible }
+        nonmutating set {
+            guard let id = displayedDocument?.id else { return }
+            _ = try? session.execute(.inspector, doc: id, enabled: newValue)
+        }
+    }
+    private var isHDR: Bool { displayedDocument?.isHDR == true }
     @Query private var folders: [ScannedFolder]
     @State private var image: NSImage?
-    @State private var showEDR: Bool = true
-    @State private var zoomLevel: CGFloat = 1.0
-    @State private var containerSize: CGSize = .zero
-    @State private var videoHDRType: VideoHDRType?
-    @State private var hdrFormat: HDRFormat?
+    private var displayedDocument: SpectrumSession.Document? {
+        session.original(photo.filePath)
+    }
+    private var showEDR: Bool {
+        get { displayedDocument?.edr ?? true }
+        nonmutating set {
+            guard let id = displayedDocument?.id else { return }
+            _ = try? session.execute(.edr, doc: id, enabled: newValue)
+        }
+    }
+    private var hdrFormat: HDRFormat? { displayedDocument?.hdrFormat }
     @State private var hlgCGImage: CGImage?
     @State private var videoController = VideoController()
-    @State private var isCropMode = false
-    @State private var editingCropRect = CGRect(x: 0.05, y: 0.05, width: 0.9, height: 0.9)
-    @State private var activeCrop = CGRect(x: 0, y: 0, width: 1, height: 1)
-    @State private var activeRotation: Int = 0
-    @State private var activeFlipH: Bool = false
+    private var edit: CompositeEdit { .from(displayedDocument?.edits ?? photo.editOps) }
+    private var activeRotation: Int { edit.rotation }
+    private var activeFlipH: Bool { edit.flipH }
+    private var isCropMode: Bool { displayedDocument?.draft != nil }
+    private var activeCrop: CGRect {
+        if !isCropMode, let c = edit.crop { return c.pixelRect(imageWidth: 1, imageHeight: 1) }
+        return CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
+    private var draftBinding: Binding<CGRect> {
+        Binding(get: {
+            displayedDocument?.draft?.pixelRect(imageWidth: 1, imageHeight: 1) ?? .zero
+        }, set: { rect in
+            guard let id = displayedDocument?.id else { return }
+            let crop = CropRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
+            _ = try? session.execute(.cropUpdate, doc: id, crop: crop)
+        })
+    }
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>? = nil
     @State private var barOffset: CGSize = .zero
     @State private var barDragStart: CGSize = .zero
     @State private var videoStarted = false
     @State private var previewThumbnail: NSImage?
-    @State private var previewDuration: Double?
-    @State private var playbackStarted = false
-    @State private var livePhotoPlaying = false
+    private var livePhotoPlaying: Bool {
+        get { displayedDocument?.livePlaying ?? false }
+        nonmutating set {
+            guard let id = displayedDocument?.id else { return }
+            _ = try? session.execute(newValue ? .livePlay : .liveStop, doc: id)
+        }
+    }
     // Gyro config (stored in XMP sidecar, not DB)
-    @State private var gyroConfigJson: String?
+    @State private var attachedVideoID: String?
+    @State private var editError: String?
+
+    private var videoDocument: SpectrumSession.Document? {
+        guard photo.isVideo, let attachedVideoID,
+              let document = try? session.document(attachedVideoID),
+              document.path == photo.filePath else { return nil }
+        return document
+    }
+
+    private var gyroConfigJson: String? { videoDocument?.current.gyro }
+
     // Shared
     @State private var fullscreenActive = false
     @State private var spaceKeyMonitor: Any?
     @State private var cursorHidden = false
     @State private var statusBadgeVisible = false
     @State private var statusBadgeTask: Task<Void, Never>?
-    @AppStorage("showDiagBadge") private var showDiagBadge: Bool = true
-    @AppStorage("gyroStabEnabled") private var gyroStabEnabled: Bool = true
+    private var showDiagBadge: Bool { session.diagnostics ?? true }
     @AppStorage("gyroSmooth") private var gyroSmooth: Double = 0.5
     @AppStorage("gyroOffsetMs") private var gyroOffsetMs: Double = 0
     @AppStorage("gyroLensPath") private var gyroLensPath: String = ""
@@ -69,6 +111,12 @@ struct PhotoDetailView: View {
     }
 
     var body: some View {
+        observedContent
+            .toolbar { detailToolbar }
+            .navigationTitle(photo.fileName)
+    }
+
+    private var mediaContent: some View {
         Group {
             if photo.isVideo {
                 videoContent
@@ -78,12 +126,12 @@ struct PhotoDetailView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // 非全螢幕時在底部顯示相鄰照片 filmstrip（裁切模式中隱藏以保留空間）
-            if let viewModel, !fullscreenActive, !isCropMode, viewModel.flatPhotos.count > 1 {
+            if !fullscreenActive, !isCropMode, session.flatPhotos.count > 1 {
                 FilmstripView(
-                    items: viewModel.flatPhotos,
+                    items: session.filmstrip,
                     currentPath: photo.filePath,
                     folders: Array(folders),
-                    onSelect: { photo = $0 }
+                    onSelect: { windowSession.present($0, bookmark: $0.resolveBookmarkData(from: folders)) }
                 )
             }
         }
@@ -96,15 +144,34 @@ struct PhotoDetailView: View {
             fullscreenActive = false
         }
         .focusedSceneValue(\.videoPlayPause, startPlayback)
-        .focusedSceneValue(\.gyroConfigBinding, $gyroConfigJson)
+        .alert("Edit failed", isPresented: Binding(
+            get: { editError != nil }, set: { if !$0 { editError = nil } }
+        )) { Button("OK") { editError = nil } } message: { Text(editError ?? "") }
         .focusedSceneValue(\.videoController, videoController)
         .onChange(of: showDiagBadge) { _, enabled in
             videoController.diagnosticsEnabled = enabled
         }
+    }
+
+    private var observedContent: some View {
+        mediaContent
+        .onChange(of: session.bufferSeconds, initial: true) { _, value in
+            videoController.setBuffer(seconds: Double(value))
+        }
+        .onChange(of: videoDocument?.video?.volume) { _, _ in applyAudio() }
+        .onChange(of: videoDocument?.video?.muted) { _, _ in applyAudio() }
+        .onChange(of: videoDocument?.video?.stabilization) { _, enabled in
+            if videoStarted, videoDocument != nil, let enabled { applyStabilization(enabled) }
+        }
+        .onChange(of: videoDocument?.video?.revision) { _, revision in
+            guard let revision, revision > 0 else { return }
+            applyPlayback()
+        }
+        .onChange(of: videoController.currentTime) { _, _ in
+            if videoStarted { recordPlayback() }
+        }
         .onChange(of: videoController.isPlaying) { _, playing in
-            if playing && !playbackStarted {
-                playbackStarted = true
-            }
+            if videoStarted { recordPlayback() }
             // 播放期間暫停鄰圖 prefetch — 預載全解析度影像會與高碼率影片
             // 搶 NAS 頻寬造成播放卡頓；暫停（或停止）後恢復並補跑
             ImagePreloadCache.setPrefetchSuspended(playing)
@@ -114,8 +181,7 @@ struct PhotoDetailView: View {
             if enabled { flashStatusBadge() }
         }
         .onChange(of: gyroConfigJson) { _, _ in
-            writeXMPSidecar()
-            guard videoController.gyroStabEnabled else { return }
+            guard videoDocument != nil, videoController.gyroStabEnabled else { return }
             videoController.stopGyroStab()
             let fps = videoController.videoFPS > 0 ? videoController.videoFPS : 30.0
             let lens: String? = gyroLensPath.isEmpty ? nil : gyroLensPath
@@ -123,6 +189,7 @@ struct PhotoDetailView: View {
                                           config: buildGyroConfig(), lensPath: lens)
         }
         .onDisappear {
+            stopSessionPlayback()
             removeSpaceMonitor()
             showCursor()
             // 離開 detail view 時 isPlaying 的 onChange 不一定會再觸發，
@@ -130,24 +197,28 @@ struct PhotoDetailView: View {
             ImagePreloadCache.setPrefetchSuspended(false)
         }
         .onChange(of: photo.filePath) { _, _ in
+            stopSessionPlayback()
             // Immediately clear stale gyro state to prevent badge flash
             videoController.reset()
         }
         .task(id: photo.filePath) {
-            isCropMode = false
-            livePhotoPlaying = false
+            guard !Task.isCancelled, session.detail?.filePath == photo.filePath else { return }
             if photo.isVideo {
                 await loadVideo()
             } else {
                 await loadFullImage()
+                guard !Task.isCancelled, session.detail?.filePath == photo.filePath else { return }
                 installImageKeyMonitor()
             }
         }
-        .toolbar {
+    }
+
+    @ToolbarContentBuilder
+    private var detailToolbar: some ToolbarContent {
             ToolbarItemGroup {
                 if !photo.isVideo {
                     Button {
-                        zoomLevel = 1.0
+                        applyEdit(.fit)
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                     }
@@ -155,13 +226,7 @@ struct PhotoDetailView: View {
                     .accessibilityIdentifier(AccessibilityID.detailFitWindow)
 
                     Button {
-                        if let image, containerSize.width > 0 {
-                            let fitScale = min(
-                                containerSize.width / image.size.width,
-                                containerSize.height / image.size.height
-                            )
-                            zoomLevel = 1.0 / fitScale
-                        }
+                        applyEdit(.actualSize)
                     } label: {
                         Image(systemName: "1.magnifyingglass")
                     }
@@ -169,7 +234,7 @@ struct PhotoDetailView: View {
                     .accessibilityIdentifier(AccessibilityID.detailActualSize)
 
                     Button {
-                        zoomLevel = min(zoomLevel * 1.5, 10.0)
+                        applyEdit(.zoomIn)
                     } label: {
                         Image(systemName: "plus.magnifyingglass")
                     }
@@ -177,7 +242,7 @@ struct PhotoDetailView: View {
                     .accessibilityIdentifier(AccessibilityID.detailZoomIn)
 
                     Button {
-                        zoomLevel = max(zoomLevel / 1.5, 0.1)
+                        applyEdit(.zoomOut)
                     } label: {
                         Image(systemName: "minus.magnifyingglass")
                     }
@@ -207,7 +272,20 @@ struct PhotoDetailView: View {
                     .disabled(isCropMode)
                     .accessibilityIdentifier(AccessibilityID.detailFlipH)
 
-                    if !photo.editOps.isEmpty {
+                    Menu {
+                        Button("Copy Edits") {
+                            if let id = displayedDocument?.id { _ = try? session.execute(.copyEdits, doc: id) }
+                        }.disabled(displayedDocument?.edits.isEmpty ?? true)
+                        Button("Paste Edits") {
+                            applyEdit(.pasteEdits)
+                        }.disabled(session.clipboard == nil)
+                    } label: {
+                        Image(systemName: "doc.on.clipboard")
+                    }
+                    .help("Copy or Paste Edits")
+                    .disabled(isCropMode)
+
+                    if displayedDocument?.edits.isEmpty == false {
                         Button { restoreEdits() } label: {
                             Image(systemName: "arrow.uturn.backward")
                         }
@@ -217,6 +295,20 @@ struct PhotoDetailView: View {
                     }
                 }
 
+                if let document = displayedDocument,
+                       !document.undo.isEmpty || !document.redo.isEmpty {
+                        Button { applyEdit(.undo) } label: {
+                            Image(systemName: "arrow.uturn.backward.circle")
+                        }
+                        .help("Undo")
+                        .disabled(isCropMode || !document.enabled(.undo))
+                        Button { applyEdit(.redo) } label: {
+                            Image(systemName: "arrow.uturn.forward.circle")
+                        }
+                        .help("Redo")
+                        .disabled(isCropMode || !document.enabled(.redo))
+                    }
+
                 Button {
                     showInspector.toggle()
                 } label: {
@@ -225,8 +317,6 @@ struct PhotoDetailView: View {
                 .help("Toggle Inspector")
                 .accessibilityIdentifier(AccessibilityID.detailInspectorToggle)
             }
-        }
-        .navigationTitle(photo.fileName)
     }
 
     @ViewBuilder
@@ -238,7 +328,7 @@ struct PhotoDetailView: View {
     @ViewBuilder
     private var activeVideoContent: some View {
         ZStack(alignment: .bottom) {
-            if playbackStarted {
+            if videoStarted {
                 VideoPlayerView(path: photo.filePath, bookmarkData: bookmarkData,
                               controller: videoController,
                               showEDR: showEDR)
@@ -247,7 +337,7 @@ struct PhotoDetailView: View {
                     // HDR-aware：HLG 影片預覽格需要 EDR 路徑，SwiftUI Image 會壓暗
                     HDRThumbnailImageView(image: previewThumbnail, fit: true, video: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if let duration = previewDuration ?? photo.duration {
+                    if let duration = videoDocument?.video?.duration, duration > 0 {
                         Text(formatDuration(duration))
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white)
@@ -274,7 +364,8 @@ struct PhotoDetailView: View {
             }
 
             if controlsVisible {
-                VideoControlBar(controller: videoController, onPlay: startPlayback)
+                VideoControlBar(playback: videoDocument?.video ?? .init(duration: 0), onPlay: startPlayback, onSeek: seekPlayback,
+                                onMute: toggleMute, onVolume: setVolume)
                     .frame(maxWidth: 480)
                     .offset(barOffset)
                     .gesture(
@@ -304,8 +395,6 @@ struct PhotoDetailView: View {
         }
         .onAppear { resetControlsTimer() }
     }
-
-    private var isTransposed: Bool { activeRotation == 90 || activeRotation == 270 }
 
     /// EXIF orientation number → display rotation degrees.
     /// Only applies to HLG images where the raw CGImage is in landscape
@@ -341,7 +430,9 @@ struct PhotoDetailView: View {
                 let cropW = orientedImageSize.width * activeCrop.width
                 let cropH = orientedImageSize.height * activeCrop.height
                 let fitScale = min(geometry.size.width / cropW, geometry.size.height / cropH)
-                let displayZoom: CGFloat = isCropMode ? 1.0 : zoomLevel
+                let zoom: CGFloat = displayedDocument?.actualSize == true && fitScale > 0
+                    ? 1 / fitScale : (displayedDocument?.zoom ?? 1)
+                let displayZoom: CGFloat = isCropMode ? 1.0 : zoom
                 // Pre-rotation dimensions (raw CGImage aspect)
                 let origW = rawImageSize.width * fitScale * displayZoom
                 let origH = rawImageSize.height * fitScale * displayZoom
@@ -379,13 +470,13 @@ struct PhotoDetailView: View {
                     .scrollDisabled(isCropMode)
                     .scrollIndicators(.hidden)
                     .overlay {
-                        if livePhotoPlaying, let movPath = photo.livePhotoMovPath {
+                        if let doc = displayedDocument, doc.livePlaying, let movPath = doc.companion {
                             LivePhotoPlayerView(
                                 url: URL(fileURLWithPath: movPath),
                                 bookmarkData: bookmarkData,
                                 isPlaying: livePhotoPlaying,
-                                onEnded: { livePhotoPlaying = false }
-                            )
+                                onEnded: { session.acknowledgePlaybackEnd(doc.id) }
+                            ).id(doc.id)
                         }
                     }
                     .contextMenu {
@@ -402,8 +493,11 @@ struct PhotoDetailView: View {
                                 save.allowedContentTypes = [.jpeg]
                                 save.canCreateDirectories = true
                                 guard save.runModal() == .OK, let url = save.url else { return }
+                                let orientation = photo.orientation ?? 1
+                                let edit = self.edit
                                 Task.detached {
-                                    let ok = HLGExportService.exportAsJPEG(hlgCGImage: hlgImage, to: url)
+                                    let ok = HLGExportService.exportAsJPEG(hlgCGImage: hlgImage, to: url,
+                                                                           orientation: orientation, edit: edit)
                                     await MainActor.run {
                                         if ok {
                                             NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -421,7 +515,7 @@ struct PhotoDetailView: View {
 
                     if isCropMode {
                         CropOverlayView(
-                            cropRect: $editingCropRect,
+                            cropRect: draftBinding,
                             imagePixelWidth: isTransposedTotal ? photo.pixelHeight : photo.pixelWidth,
                             imagePixelHeight: isTransposedTotal ? photo.pixelWidth : photo.pixelHeight,
                             onApply: applyCrop,
@@ -439,7 +533,7 @@ struct PhotoDetailView: View {
                                 .buttonStyle(.plain)
                                 .help(showEDR ? "Switch to SDR" : "Switch to EDR")
                         }
-                        if photo.livePhotoMovPath != nil && !isCropMode {
+                        if displayedDocument?.companion != nil && !isCropMode {
                             Button { livePhotoPlaying.toggle() } label: {
                                 Image(systemName: livePhotoPlaying ? "livephoto.play" : "livephoto")
                                     .font(.title2)
@@ -452,12 +546,12 @@ struct PhotoDetailView: View {
                     }
                     .padding(12)
                 }
-                .onAppear { containerSize = geometry.size }
-                .onChange(of: geometry.size) { _, newSize in containerSize = newSize }
+                .onChange(of: fitScale, initial: true) { _, scale in
+                    if let id = displayedDocument?.id { session.observeScale(id, fit: scale) }
+                }
             } else {
                 ProgressView("Loading...")
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    .onAppear { containerSize = geometry.size }
             }
         }
     }
@@ -465,120 +559,23 @@ struct PhotoDetailView: View {
     // MARK: - Rotate actions
 
     private func rotateLeft() {
-        var ops = photo.editOps
-        ops.append(.rotate(-90))
-        photo.editOps = ops
-        writeXMPSidecar()
-        applyCompositeState()
+        applyEdit(.rotateLeft)
     }
 
     private func flipHorizontal() {
-        var ops = photo.editOps
-        ops.append(.flipH)
-        photo.editOps = ops
-        writeXMPSidecar()
-        applyCompositeState()
+        applyEdit(.flip)
     }
 
-    /// Update active display state from the photo's composite edit.
-    private func applyCompositeState() {
-        let c = photo.compositeEdit
-        activeRotation = c.rotation
-        activeFlipH = c.flipH
-        if let crop = c.crop {
-            activeCrop = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
-        } else {
-            activeCrop = CGRect(x: 0, y: 0, width: 1, height: 1)
-        }
-    }
+    private func enterCropMode() { applyEdit(.cropBegin) }
+    private func applyCrop() { applyEdit(.cropCommit) }
+    private func cancelCrop() { applyEdit(.cropCancel) }
+    private func restoreEdits() { applyEdit(.restore) }
 
-    // MARK: - Crop actions
-    private func enterCropMode() {
-        if let existing = photo.compositeEdit.crop {
-            editingCropRect = CGRect(
-                x: existing.x, y: existing.y,
-                width: existing.width, height: existing.height
-            )
-        } else {
-            editingCropRect = CGRect(x: 0.05, y: 0.05, width: 0.9, height: 0.9)
-        }
-        zoomLevel = 1.0
-        withAnimation(.easeInOut(duration: 0.4)) {
-            activeCrop = CGRect(x: 0, y: 0, width: 1, height: 1)
-            isCropMode = true
-        }
-    }
-
-    private func applyCrop() {
-        let crop = CropRect(
-            x: editingCropRect.origin.x,
-            y: editingCropRect.origin.y,
-            width: editingCropRect.width,
-            height: editingCropRect.height
-        )
-        // Remove last .crop op if any, then append the new one
-        var ops = photo.editOps.filter { if case .crop = $0 { return false }; return true }
-        ops.append(.crop(crop))
-        photo.editOps = ops
-        writeXMPSidecar()
-        zoomLevel = 1.0
-        withAnimation(.easeInOut(duration: 0.4)) {
-            activeCrop = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
-            isCropMode = false
-        }
-    }
-
-    private func cancelCrop() {
-        zoomLevel = 1.0
-        let c = photo.compositeEdit
-        if let existing = c.crop {
-            withAnimation(.easeInOut(duration: 0.4)) {
-                activeCrop = CGRect(
-                    x: existing.x, y: existing.y,
-                    width: existing.width, height: existing.height
-                )
-                isCropMode = false
-            }
-        } else {
-            withAnimation(.easeInOut(duration: 0.25)) {
-                isCropMode = false
-            }
-        }
-    }
-
-    private func restoreEdits() {
-        photo.editOps = []
-        writeXMPSidecar()
-        activeRotation = 0
-        activeFlipH = false
-        activeCrop = CGRect(x: 0, y: 0, width: 1, height: 1)
-        withAnimation(.easeInOut(duration: 0.25)) {
-            isCropMode = false
-        }
-    }
-
-    // MARK: - XMP Sidecar
-
-    private func writeXMPSidecar() {
-        let data = bookmarkData
-        let edit = photo.compositeEdit
-        let ori = photo.orientation ?? 1
-        let gyro = gyroConfigJson
-        let filePath = photo.filePath
-        Task.detached {
-            // bookmark 失效時退回直接路徑寫入——原本 guard return 會讓
-            // 旋轉／裁切／gyro 設定無聲地存不進 sidecar
-            BookmarkService.withScopeIfAvailable(data) {
-                let imageURL = URL(fileURLWithPath: filePath)
-                let hasEdits = edit.rotation != 0 || edit.flipH || edit.crop != nil
-                if !hasEdits && gyro == nil {
-                    XMPSidecarService.deleteSidecar(for: imageURL)
-                } else {
-                    try? XMPSidecarService.write(edit: edit, originalOrientation: ori,
-                                                  gyroConfig: gyro, for: imageURL)
-                }
-            }
-        }
+    private func applyEdit(_ command: SpectrumSession.Command) {
+        guard let doc = displayedDocument else { return }
+        do {
+            try windowSession.edit(command, document: doc.id, orientation: photo.orientation ?? 1, bookmark: bookmarkData)
+        } catch { editError = String(describing: error) }
     }
 
     @ViewBuilder
@@ -592,7 +589,7 @@ struct PhotoDetailView: View {
         VStack(alignment: .trailing, spacing: 4) {
             // Toggle pills — separate row so they look clearly interactive
             HStack(spacing: 4) {
-                if videoHDRType != nil && !videoController.isAVFLayerMode {
+                if isHDR && !videoController.isAVFLayerMode {
                     togglePill(label: showEDR ? "EDR" : "SDR",
                                active: showEDR, color: .orange) {
                         showEDR.toggle()
@@ -649,7 +646,7 @@ struct PhotoDetailView: View {
         let analyzing = videoController.videoIsAnalyzing
         let buffering  = videoController.videoIsBuffering
         let gyroLoad   = videoController.gyroShowLoadingUI
-        if playbackStarted && (analyzing || buffering || gyroLoad) {
+        if videoStarted && (analyzing || buffering || gyroLoad) {
             VStack(alignment: .leading, spacing: 5) {
                 if analyzing {
                     loadingRow(label: "Decode")
@@ -688,7 +685,7 @@ struct PhotoDetailView: View {
     /// Transient status badge (top-left): shows HDR / GYRO state for 2 seconds.
     @ViewBuilder
     private var statusBadge: some View {
-        let hasHDR = showEDR && videoHDRType != nil && !videoController.isAVFLayerMode
+        let hasHDR = showEDR && isHDR && !videoController.isAVFLayerMode
         let hasGyro = videoController.gyroStabEnabled
         if statusBadgeVisible && (hasHDR || hasGyro) {
             HStack(spacing: 4) {
@@ -765,17 +762,20 @@ struct PhotoDetailView: View {
 
     /// Toggle gyro stabilization on/off.
     private func toggleGyroStab() {
-        if videoController.gyroStabEnabled {
+        guard let doc = videoDocument, let state = doc.video else { return }
+        _ = try? session.execute(.stabilization, doc: doc.id, enabled: !state.stabilization)
+    }
+
+    private func applyStabilization(_ enabled: Bool) {
+        if !enabled {
             videoController.stopGyroStab()
-        } else {
+        } else if GyroCore.dylibFound {
             let fps = videoController.videoFPS > 0 ? videoController.videoFPS : 30.0
             let lens = gyroLensPath.isEmpty ? nil : gyroLensPath
             videoController.startGyroStab(videoPath: photo.filePath, fps: fps,
                                           config: buildGyroConfig(), lensPath: lens)
         }
     }
-
-    private var isHLGImage: Bool { hdrFormat == .hlg }
 
     private var imageDynamicRange: NSImage.DynamicRange {
         showEDR && isHDR ? .high : .standard
@@ -805,16 +805,11 @@ struct PhotoDetailView: View {
     private func loadVideo() async {
         // Reset all player state from previous video
         showCursor()
-        isHDR = false
-        showEDR = true
-        hdrFormat = nil
-        videoHDRType = nil
         videoStarted = false
         previewThumbnail = nil
-        previewDuration = nil
-        playbackStarted = false
-        gyroConfigJson = nil
+        attachedVideoID = displayedDocument?.id
         videoController.reset()
+        applyAudio()
         resetControlsTimer()
         barOffset = .zero
         barDragStart = .zero
@@ -824,7 +819,7 @@ struct PhotoDetailView: View {
         let path = photo.filePath
         let bookmark = bookmarkData
         let filename = URL(fileURLWithPath: path).lastPathComponent
-        previewDuration = photo.duration
+        var previewDuration = photo.duration
         Log.debug(Log.video, "[duration] \(filename) — photo.duration=\(photo.duration.map { String(format: "%.1f", $0) } ?? "nil") bookmark=\(bookmark != nil ? "yes" : "nil")")
         if let cached = ThumbnailService.shared.cachedThumbnail(for: path) {
             previewThumbnail = cached
@@ -832,6 +827,7 @@ struct PhotoDetailView: View {
             previewThumbnail = await ThumbnailService.shared.thumbnail(for: path, bookmarkData: bookmarkData)
         }
 
+        guard !Task.isCancelled, session.detail?.filePath == path else { return }
         // Fetch duration if not yet in DB — use security scope from folder bookmark
         if photo.isVideo && photo.duration == nil {
             Log.debug(Log.video, "[duration] \(filename) — fetching via AVAsset (bookmark=\(bookmark != nil ? "yes" : "nil"))")
@@ -850,56 +846,84 @@ struct PhotoDetailView: View {
                 seconds = (t?.seconds).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
                 Log.debug(Log.video, "[duration] \(filename) — no-scope result=\(seconds.map { String(format: "%.1f", $0) } ?? "nil")")
             }
+            guard !Task.isCancelled, session.detail?.filePath == path else { return }
             if let s = seconds {
                 Log.debug(Log.video, "[duration] \(filename) — \(String(format: "%.1f", s))s")
                 previewDuration = s
-                photo.duration = s
             } else {
                 Log.debug(Log.video, "[duration] \(filename) — fetch failed, duration remains nil")
             }
         }
 
+        if let doc = videoDocument, let video = doc.video, let duration = previewDuration {
+            session.observePlayback(doc.id, seconds: video.seconds, playing: video.playing, duration: duration)
+        }
+        if !videoStarted, let state = videoDocument?.video, state.revision > 0 { applyPlayback() }
         // Key monitor before play: Space starts playback; full monitor installed in startPlayback()
         installActiveKeyMonitor()
     }
 
-    /// Read gyroConfig JSON from XMP sidecar (security-scoped).
-    private func readGyroConfigFromXMP() -> String? {
-        BookmarkService.withScopeIfAvailable(bookmarkData) {
-            let imageURL = URL(fileURLWithPath: photo.filePath)
-            let xmp = XMPSidecarService.read(for: imageURL, originalOrientation: photo.orientation ?? 1)
-            return xmp?.gyroConfig
+    private func stopSessionPlayback() {
+        if let id = attachedVideoID {
+            session.observePlayback(id, seconds: videoController.currentTime,
+                                    playing: false, duration: videoController.duration)
         }
+        attachedVideoID = nil
     }
 
-    /// Called when user first presses play. Subsequent calls toggle play/pause.
-    private func startPlayback() {
-        guard !videoStarted else { videoController.togglePlayPause(); return }
-        videoStarted = true
-        playbackStarted = true
+    private func recordPlayback() {
+        guard let id = videoDocument?.id else { return }
+        session.observePlayback(id, seconds: videoController.currentTime,
+                                playing: videoController.isPlaying, duration: videoController.duration)
+    }
 
-        // Read gyro config from XMP sidecar (fast: small file, bookmark already resolved)
-        gyroConfigJson = readGyroConfigFromXMP()
+    private func applyAudio() {
+        guard let state = videoDocument?.video else { return }
+        videoController.volume = Float(state.volume)
+        videoController.isMuted = state.muted
+    }
+
+    private func toggleMute() {
+        guard let doc = videoDocument, let state = doc.video else { return }
+        _ = try? session.execute(.mute, doc: doc.id, enabled: !state.muted)
+    }
+
+    private func setVolume(_ level: Double) {
+        guard let id = videoDocument?.id else { return }
+        _ = try? session.execute(.volume, doc: id, volume: level)
+    }
+
+    private func startPlayback() {
+        guard let doc = videoDocument, let video = doc.video else { return }
+        _ = try? session.execute(video.playing ? .pause : .play, doc: doc.id)
+    }
+
+    private func seekPlayback(_ seconds: Double) {
+        guard let doc = videoDocument else { return }
+        _ = try? session.execute(.seek, doc: doc.id, seconds: seconds)
+    }
+
+    private func applyPlayback() {
+        guard let state = videoDocument?.video else { return }
+        if !videoStarted { preparePlayback() }
+        videoController.seek(to: state.seconds)
+        if videoController.isPlaying != state.playing { videoController.togglePlayPause() }
+    }
+
+    private func preparePlayback() {
+        videoStarted = true
 
         // Start gyro loading (non-blocking background task)
-        if gyroStabEnabled && GyroCore.dylibFound {
-            let cfg = buildGyroConfig()
-            let lens: String? = gyroLensPath.isEmpty ? nil : gyroLensPath
-            videoController.startGyroStab(videoPath: photo.filePath, fps: 30,
-                                          config: cfg, lensPath: lens)
-        }
+        applyStabilization(videoDocument?.video?.stabilization == true)
 
         videoController.diagnosticsEnabled = showDiagBadge
-
-        // Signal play — gyro's waitingForGyro will defer actual frame output if still loading
-        videoController.togglePlayPause()
 
         // Detect HDR in parallel with player creation (both are async)
         Task {
             let detectedType = await ImagePreloadCache.detectVideoHDRType(
                 path: photo.filePath, bookmarkData: bookmarkData)
-            videoHDRType = detectedType
-            isHDR = detectedType != nil
+            guard session.detail?.filePath == photo.filePath else { return }
+            session.observeHDR(path: photo.filePath, video: detectedType?.rawValue)
             if detectedType != nil { flashStatusBadge() }
         }
 
@@ -914,7 +938,7 @@ struct PhotoDetailView: View {
             let bare = event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
             guard bare else { return event }
             guard event.type == .keyDown, !event.isARepeat else { return event }
-            if event.charactersIgnoringModifiers == " " && photo.livePhotoMovPath != nil {
+            if event.charactersIgnoringModifiers == " " && displayedDocument?.companion != nil {
                 livePhotoPlaying.toggle()
                 return nil
             }
@@ -931,20 +955,8 @@ struct PhotoDetailView: View {
     /// Install key monitor with full playback controls (called after startPlayback).
     private func installActiveKeyMonitor() {
         removeSpaceMonitor()
-        let mpv   = videoController
-        let gyroCfg = buildGyroConfig()
-        let lens: String? = gyroLensPath.isEmpty ? nil : gyroLensPath
-        let gyroToggle: () -> Void = { [mpv, photo] in
-            if mpv.gyroStabEnabled {
-                mpv.stopGyroStab()
-            } else {
-                let fps = mpv.videoFPS > 0 ? mpv.videoFPS : 30.0
-                mpv.startGyroStab(videoPath: photo.filePath, fps: fps,
-                                  config: gyroCfg, lensPath: lens)
-            }
-        }
         let hdrToggle: () -> Void = { [self] in self.showEDR.toggle(); flashStatusBadge() }
-        let gyroToggleWithBadge: () -> Void = { [self] in gyroToggle(); flashStatusBadge() }
+        let gyroToggleWithBadge: () -> Void = { [self] in toggleGyroStab(); flashStatusBadge() }
         let inspectorToggle: () -> Void = { [self] in self.showInspector.toggle() }
         spaceKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] event in
             let bare = event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
@@ -1003,21 +1015,8 @@ struct PhotoDetailView: View {
     }
 
     private func loadFullImage() async {
-        zoomLevel = 1.0
-        showEDR = true
-        // Don't clear hdrFormat/hlgCGImage — keep the previous image visible
-        // (including correct HLG rendering) until the new image loads.
-        // Clearing hdrFormat causes fallback to NSImageView which renders HLG as black.
-
-        let c = photo.compositeEdit
-        activeRotation = c.rotation
-        activeFlipH = c.flipH
-        if let crop = c.crop {
-            activeCrop = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
-        } else {
-            activeCrop = CGRect(x: 0, y: 0, width: 1, height: 1)
-        }
-
+        // Never associate a previous photo's export buffer with a newly selected file.
+        hlgCGImage = nil
         let path = photo.filePath
 
         // Use cached thumbnail immediately (nonisolated, no actor wait) to avoid
@@ -1028,21 +1027,21 @@ struct PhotoDetailView: View {
         let bookmark = bookmarkData
         let entry = await ImagePreloadCache.loadImageEntry(path: path, bookmarkData: bookmark)
 
+        guard !Task.isCancelled, session.detail?.filePath == path else { return }
         image = entry.image
         hlgCGImage = entry.hlgCGImage
-        hdrFormat = entry.hdrFormat
-        isHDR = entry.hdrFormat != nil
+        session.observeHDR(path: path, photo: entry.hdrFormat)
 
         // Populate EXIF metadata (pixelWidth/pixelHeight, camera info, etc.)
         // that FolderReader.makeItem() skips for performance.
         let exif = EXIFService.readEXIF(from: URL(fileURLWithPath: path))
-        photo.applyEXIF(exif)
+        session.updateEXIF(exif, path: path)
 
         prefetchAdjacentImages()
     }
 
     private func prefetchAdjacentImages() {
-        let flatPhotos = viewModel?.flatPhotos ?? []
+        let flatPhotos = session.flatPhotos
         guard let idx = flatPhotos.firstIndex(where: { $0.filePath == photo.filePath }) else { return }
         // Nearest neighbors first so they win the decode queue
         for offset in [1, -1, 2, -2, 3, -3, 4, -4, 5, -5] {

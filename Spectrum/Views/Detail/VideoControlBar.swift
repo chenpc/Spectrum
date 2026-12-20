@@ -3,10 +3,11 @@ import SwiftUI
 // MARK: - VideoControlBar
 
 struct VideoControlBar: View {
-    let controller: VideoController
-    /// If provided, called instead of controller.togglePlayPause() — used to defer player
-    /// creation until first play press.
-    var onPlay: (() -> Void)? = nil
+    let playback: SpectrumSession.Playback
+    let onPlay: () -> Void
+    let onSeek: (Double) -> Void
+    let onMute: () -> Void
+    let onVolume: (Double) -> Void
     @State private var isScrubbing = false
     @State private var scrubPosition: Double = 0   // normalised 0…1
 
@@ -14,9 +15,9 @@ struct VideoControlBar: View {
         HStack(spacing: 8) {
             // Play / Pause — matches AVPlayerView button weight & size
             Button {
-                if let onPlay { onPlay() } else { controller.togglePlayPause() }
+                onPlay()
             } label: {
-                Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: playback.playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
@@ -37,8 +38,8 @@ struct VideoControlBar: View {
                 value: Binding(
                     get: {
                         isScrubbing ? scrubPosition
-                            : (controller.duration > 0
-                               ? controller.currentTime / controller.duration
+                            : (playback.duration > 0
+                               ? playback.seconds / playback.duration
                                : 0)
                     },
                     set: { scrubPosition = $0 }
@@ -47,7 +48,8 @@ struct VideoControlBar: View {
                 onEditingChanged: { editing in
                     isScrubbing = editing
                     if !editing {
-                        controller.seek(to: scrubPosition * controller.duration)
+                        let seconds = scrubPosition * playback.duration
+                        onSeek(seconds)
                     }
                 }
             )
@@ -55,7 +57,7 @@ struct VideoControlBar: View {
             .accessibilityIdentifier(AccessibilityID.videoScrubber)
 
             // Remaining / total
-            Text(formatTime(controller.duration))
+            Text(formatTime(playback.duration))
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 40, alignment: .leading)
@@ -63,27 +65,24 @@ struct VideoControlBar: View {
 
             // Mute toggle
             Button {
-                controller.toggleMute()
+                onMute()
             } label: {
-                Image(systemName: controller.isMuted ? "speaker.slash.fill"
-                      : controller.volume > 0.5 ? "speaker.wave.2.fill"
-                      : controller.volume > 0 ? "speaker.wave.1.fill"
+                Image(systemName: playback.muted ? "speaker.slash.fill"
+                      : playback.volume > 0.5 ? "speaker.wave.2.fill"
+                      : playback.volume > 0 ? "speaker.wave.1.fill"
                       : "speaker.fill")
                     .font(.system(size: 12))
                     .frame(width: 20, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(controller.isMuted ? .secondary : .primary)
+            .foregroundStyle(playback.muted ? .secondary : .primary)
             .accessibilityIdentifier(AccessibilityID.videoMuteToggle)
 
             // Volume slider
             Slider(value: Binding(
-                get: { controller.isMuted ? 0 : controller.volume },
-                set: {
-                    controller.volume = $0
-                    if $0 > 0 { controller.isMuted = false }
-                }
+                get: { playback.muted ? 0 : playback.volume },
+                set: onVolume
             ), in: 0...1)
             .controlSize(.small)
             .frame(width: 60)
@@ -95,7 +94,7 @@ struct VideoControlBar: View {
     }
 
     private var displaySeconds: Double {
-        isScrubbing ? scrubPosition * controller.duration : controller.currentTime
+        isScrubbing ? scrubPosition * playback.duration : playback.seconds
     }
 
     private func formatTime(_ seconds: Double) -> String {

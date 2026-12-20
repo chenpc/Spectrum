@@ -60,11 +60,19 @@
 		AA000072 /* CropRect.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000072 /* CropRect.swift */; };
 		AA000073 /* CropOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000073 /* CropOverlayView.swift */; };
 		AA000074 /* EditOp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000074 /* EditOp.swift */; };
+		AA0000F9 /* SpectrumSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000F9 /* SpectrumSession.swift */; };
 		AA000075 /* CGImageRotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000075 /* CGImageRotation.swift */; };
 		AA000076 /* XMPSidecarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000076 /* XMPSidecarService.swift */; };
+		AA00FB00 /* SessionHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00FB00 /* SessionHost.swift */; };
+		AA00FB01 /* SessionMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00FB01 /* SessionMedia.swift */; };
+		AA00FB02 /* SessionRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00FB02 /* SessionRender.swift */; };
+		AA00FB03 /* SessionControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00FB03 /* SessionControl.swift */; };
+		AA00FB04 /* WindowSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00FB04 /* WindowSession.swift */; };
 		AA000077 /* MetalShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000077 /* MetalShaders.swift */; };
 		AA000078 /* VideoPlayerNSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000078 /* VideoPlayerNSView.swift */; };
 		AA000079 /* GyroConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000079 /* GyroConfig.swift */; };
+		AA00FB06 /* SessionLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00FB06 /* SessionLibrary.swift */; };
+		AA00FB05 /* SessionVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00FB05 /* SessionVideo.swift */; };
 		AA000080 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AB000080 /* Localizable.xcstrings */; };
 		AA000099 /* StatusBarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000099 /* StatusBarModel.swift */; };
 		AA0000A1 /* SpectrumLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000A1 /* SpectrumLibrary.swift */; };
@@ -76,6 +84,7 @@
 		AA100004 /* PhotoResolveBookmarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB100004 /* PhotoResolveBookmarkTests.swift */; };
 		AA100005 /* ImagePreloadCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB100005 /* ImagePreloadCacheTests.swift */; };
 		AA100006 /* EditOpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB100006 /* EditOpTests.swift */; };
+		AA10FB01 /* SpectrumSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10FB01 /* SpectrumSessionTests.swift */; };
 		AA100007 /* PhotoEditOpsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB100007 /* PhotoEditOpsTests.swift */; };
 		AA100016 /* hlg_synthetic_patches.heic in Resources */ = {isa = PBXBuildFile; fileRef = AB100016 /* hlg_synthetic_patches.heic */; };
 		AA100011 /* hlg_mislabeled_srgb.heic in Resources */ = {isa = PBXBuildFile; fileRef = AB100011 /* hlg_mislabeled_srgb.heic */; };
@@ -175,11 +184,19 @@
 		AB000072 /* CropRect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropRect.swift; sourceTree = "<group>"; };
 		AB000073 /* CropOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropOverlayView.swift; sourceTree = "<group>"; };
 		AB000074 /* EditOp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditOp.swift; sourceTree = "<group>"; };
+		AB0000F9 /* SpectrumSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectrumSession.swift; sourceTree = "<group>"; };
 		AB000075 /* CGImageRotation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CGImageRotation.swift; sourceTree = "<group>"; };
 		AB000076 /* XMPSidecarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XMPSidecarService.swift; sourceTree = "<group>"; };
+		AB00FB00 /* SessionHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionHost.swift; sourceTree = "<group>"; };
+		AB00FB01 /* SessionMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionMedia.swift; sourceTree = "<group>"; };
+		AB00FB02 /* SessionRender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRender.swift; sourceTree = "<group>"; };
+		AB00FB03 /* SessionControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionControl.swift; sourceTree = "<group>"; };
+		AB00FB04 /* WindowSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowSession.swift; sourceTree = "<group>"; };
 		AB000077 /* MetalShaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalShaders.swift; sourceTree = "<group>"; };
 		AB000078 /* VideoPlayerNSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPlayerNSView.swift; sourceTree = "<group>"; };
 		AB000079 /* GyroConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GyroConfig.swift; sourceTree = "<group>"; };
+		AB00FB06 /* SessionLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLibrary.swift; sourceTree = "<group>"; };
+		AB00FB05 /* SessionVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionVideo.swift; sourceTree = "<group>"; };
 		AB000080 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		AB000099 /* StatusBarModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarModel.swift; sourceTree = "<group>"; };
 		AB0000A1 /* SpectrumLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectrumLibrary.swift; sourceTree = "<group>"; };
@@ -191,6 +208,7 @@
 		AB100004 /* PhotoResolveBookmarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoResolveBookmarkTests.swift; sourceTree = "<group>"; };
 		AB100005 /* ImagePreloadCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePreloadCacheTests.swift; sourceTree = "<group>"; };
 		AB100006 /* EditOpTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditOpTests.swift; sourceTree = "<group>"; };
+		AB10FB01 /* SpectrumSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectrumSessionTests.swift; sourceTree = "<group>"; };
 		AB100007 /* PhotoEditOpsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoEditOpsTests.swift; sourceTree = "<group>"; };
 		AB100016 /* hlg_synthetic_patches.heic */ = {isa = PBXFileReference; lastKnownFileType = file; path = hlg_synthetic_patches.heic; sourceTree = "<group>"; };
 		AB100011 /* hlg_mislabeled_srgb.heic */ = {isa = PBXFileReference; lastKnownFileType = file; path = hlg_mislabeled_srgb.heic; sourceTree = "<group>"; };
@@ -291,6 +309,7 @@
 				AB000006 /* ScannedFolder.swift */,
 				AB000072 /* CropRect.swift */,
 				AB000074 /* EditOp.swift */,
+				AB0000F9 /* SpectrumSession.swift */,
 				922A6C4D7AD1C18F0C0217B8 /* PhotoItem.swift */,
 			);
 			path = Models;
@@ -315,6 +334,8 @@
 			children = (
 				AB000070 /* Log.swift */,
 				AB000079 /* GyroConfig.swift */,
+				AB00FB06 /* SessionLibrary.swift */,
+				AB00FB05 /* SessionVideo.swift */,
 				AB000053 /* GyroCore.swift */,
 				AB000010 /* FolderScanner.swift */,
 				AB000011 /* EXIFService.swift */,
@@ -331,6 +352,11 @@
 				AB000071 /* FolderMonitor.swift */,
 				AB000075 /* CGImageRotation.swift */,
 				AB000076 /* XMPSidecarService.swift */,
+				AB00FB00 /* SessionHost.swift */,
+				AB00FB01 /* SessionMedia.swift */,
+				AB00FB02 /* SessionRender.swift */,
+				AB00FB03 /* SessionControl.swift */,
+				AB00FB04 /* WindowSession.swift */,
 				E49A6E7980B797E2224A3AEA /* FolderReader.swift */,
 				C2AD94D736BC8557AC28B181 /* HLGExportService.swift */,
 			);
@@ -437,6 +463,7 @@
 				AB100005 /* ImagePreloadCacheTests.swift */,
 				AB100099 /* XMPSidecarServiceUnitTests.swift */,
 				AB100006 /* EditOpTests.swift */,
+				AB10FB01 /* SpectrumSessionTests.swift */,
 				AB100007 /* PhotoEditOpsTests.swift */,
 				AE100002 /* Fixtures */,
 			);
@@ -663,7 +690,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -e\n\nLIB_DIR=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Resources/lib\"\nDEST=\"$LIB_DIR/libgyrocore_c.dylib\"\nGW_DIR=\"${SRCROOT}/gyro-wrapper\"\nGW_DYLIB=\"$GW_DIR/target/release/libgyrocore_c.dylib\"\n\nmkdir -p \"$LIB_DIR\"\n\n# Build gyro-wrapper only when source is newer than the existing dylib\nif [ -f \"$GW_DIR/Cargo.toml\" ] && command -v cargo >/dev/null 2>&1; then\n  NEED_BUILD=0\n  if [ ! -f \"$GW_DYLIB\" ]; then\n    NEED_BUILD=1\n  else\n    # Rebuild if Cargo.toml or any src/ file is newer than the dylib\n    NEWER=$(find \"$GW_DIR/src\" \"$GW_DIR/Cargo.toml\" -newer \"$GW_DYLIB\" 2>/dev/null | head -1)\n    if [ -n \"$NEWER\" ]; then\n      NEED_BUILD=1\n    fi\n  fi\n  if [ \"$NEED_BUILD\" -eq 1 ]; then\n    echo \"note: Building libgyrocore_c (cargo release)...\"\n    (cd \"$GW_DIR\" && cargo build --release 2>&1 | tail -5)\n  else\n    echo \"note: libgyrocore_c up-to-date, skipping cargo build\"\n  fi\nfi\n\n# Copy into app bundle only if source is newer than destination\nif [ -f \"$GW_DYLIB\" ]; then\n  if [ ! -f \"$DEST\" ] || [ \"$GW_DYLIB\" -nt \"$DEST\" ]; then\n    cp \"$GW_DYLIB\" \"$DEST\"\n    codesign --force --sign - \"$DEST\" 2>/dev/null || true\n    echo \"note: Bundled libgyrocore_c from gyro-wrapper\"\n  fi\nelse\n  # Fallback: ~/gyroflow/target/release/\n  GF=\"$HOME/gyroflow/target/release/libgyrocore_c.dylib\"\n  if [ -f \"$GF\" ]; then\n    if [ ! -f \"$DEST\" ] || [ \"$GF\" -nt \"$DEST\" ]; then\n      cp \"$GF\" \"$DEST\"\n      codesign --force --sign - \"$DEST\" 2>/dev/null || true\n      echo \"note: Bundled libgyrocore_c from ~/gyroflow\"\n    fi\n  else\n    echo \"warning: libgyrocore_c.dylib not found. Install Rust toolchain or pre-build gyro-wrapper.\"\n    exit 0\n  fi\nfi\n\n# Symlink Gyroflow.app camera_presets into app bundle\nPRESET_SRC=\"/Applications/Gyroflow.app/Contents/Resources/camera_presets\"\nPRESET_DST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Resources/camera_presets\"\nif [ -d \"$PRESET_SRC\" ] && [ ! -e \"$PRESET_DST\" ]; then\n    ln -sf \"$PRESET_SRC\" \"$PRESET_DST\"\n    echo \"note: Symlinked camera_presets from Gyroflow.app\"\nfi\n";
+			shellScript = "set -e\n\nLIB_DIR=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Resources/lib\"\nDEST=\"$LIB_DIR/libgyrocore_c.dylib\"\nGW_DIR=\"${SRCROOT}/gyro-wrapper\"\nGW_DYLIB=\"$GW_DIR/target/release/libgyrocore_c.dylib\"\n\nmkdir -p \"$LIB_DIR\"\n\n# Build gyro-wrapper only when source is newer than the existing dylib\nif [ -f \"$GW_DIR/Cargo.toml\" ] && command -v cargo >/dev/null 2>&1; then\n  NEED_BUILD=0\n  if [ ! -f \"$GW_DYLIB\" ]; then\n    NEED_BUILD=1\n  else\n    # Rebuild if Cargo.toml or any src/ file is newer than the dylib\n    NEWER=$(find \"$GW_DIR/src\" \"$GW_DIR/Cargo.toml\" \"$GW_DIR/Cargo.lock\" -newer \"$GW_DYLIB\" 2>/dev/null | head -1)\n    if [ -n \"$NEWER\" ]; then\n      NEED_BUILD=1\n    fi\n  fi\n  if [ \"$NEED_BUILD\" -eq 1 ]; then\n    echo \"note: Building libgyrocore_c (cargo release)...\"\n    (cd \"$GW_DIR\" && cargo build --release --locked)\n  else\n    echo \"note: libgyrocore_c up-to-date, skipping cargo build\"\n  fi\nfi\n\n# Copy into app bundle only if source is newer than destination\nif [ -f \"$GW_DYLIB\" ]; then\n  if [ ! -f \"$DEST\" ] || [ \"$GW_DYLIB\" -nt \"$DEST\" ]; then\n    cp \"$GW_DYLIB\" \"$DEST\"\n    codesign --force --sign - \"$DEST\" 2>/dev/null || true\n    echo \"note: Bundled libgyrocore_c from gyro-wrapper\"\n  fi\nelse\n  # Fallback: ~/gyroflow/target/release/\n  GF=\"$HOME/gyroflow/target/release/libgyrocore_c.dylib\"\n  if [ -f \"$GF\" ]; then\n    if [ ! -f \"$DEST\" ] || [ \"$GF\" -nt \"$DEST\" ]; then\n      cp \"$GF\" \"$DEST\"\n      codesign --force --sign - \"$DEST\" 2>/dev/null || true\n      echo \"note: Bundled libgyrocore_c from ~/gyroflow\"\n    fi\n  else\n    echo \"warning: libgyrocore_c.dylib not found. Install Rust toolchain or pre-build gyro-wrapper.\"\n    exit 0\n  fi\nfi\n\n# Symlink Gyroflow.app camera_presets into app bundle\nPRESET_SRC=\"/Applications/Gyroflow.app/Contents/Resources/camera_presets\"\nPRESET_DST=\"${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Resources/camera_presets\"\nif [ -d \"$PRESET_SRC\" ] && [ ! -e \"$PRESET_DST\" ]; then\n    ln -sf \"$PRESET_SRC\" \"$PRESET_DST\"\n    echo \"note: Symlinked camera_presets from Gyroflow.app\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -695,6 +722,8 @@
 				AA000016 /* Date+Formatting.swift in Sources */,
 				AA000017 /* VideoMetadataService.swift in Sources */,
 				AA000079 /* GyroConfig.swift in Sources */,
+				AA00FB06 /* SessionLibrary.swift in Sources */,
+				AA00FB05 /* SessionVideo.swift in Sources */,
 				AA000053 /* GyroCore.swift in Sources */,
 				AA000051 /* AVFMetalView.swift in Sources */,
 				AA000077 /* MetalShaders.swift in Sources */,
@@ -716,8 +745,14 @@
 				AA000072 /* CropRect.swift in Sources */,
 				AA000073 /* CropOverlayView.swift in Sources */,
 				AA000074 /* EditOp.swift in Sources */,
+				AA0000F9 /* SpectrumSession.swift in Sources */,
 				AA000075 /* CGImageRotation.swift in Sources */,
 				AA000076 /* XMPSidecarService.swift in Sources */,
+				AA00FB00 /* SessionHost.swift in Sources */,
+				AA00FB01 /* SessionMedia.swift in Sources */,
+				AA00FB02 /* SessionRender.swift in Sources */,
+				AA00FB03 /* SessionControl.swift in Sources */,
+				AA00FB04 /* WindowSession.swift in Sources */,
 				70AA2AA23D51CCD6679660C7 /* PhotoItem.swift in Sources */,
 				FB8F417446864EC954E89573 /* FolderReader.swift in Sources */,
 				D40278B39F998001AB0D542B /* HLGExportService.swift in Sources */,
@@ -748,6 +783,7 @@
 				AA100005 /* ImagePreloadCacheTests.swift in Sources */,
 				AA100099 /* XMPSidecarServiceUnitTests.swift in Sources */,
 				AA100006 /* EditOpTests.swift in Sources */,
+				AA10FB01 /* SpectrumSessionTests.swift in Sources */,
 				AA100007 /* PhotoEditOpsTests.swift in Sources */,
 				76259C6EEB37380AC813083B /* HLGExportTests.swift in Sources */,
 			);

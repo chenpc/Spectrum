@@ -1,12 +1,22 @@
 import SwiftUI
+import SwiftData
 
 struct PhotoInfoPanel: View {
     let item: PhotoItem
     var isHDR: Bool = false
-    @FocusedValue(\.gyroConfigBinding) var gyroConfigBinding
+    var owner: WindowSession?
     @FocusedValue(\.videoController) var videoController
 
-    @State private var selectedTab: InspectorTab = .info
+    private var selectedTab: InspectorTab {
+        get {
+            guard let owner, let doc = owner.host.session.original(item.filePath) else { return .info }
+            return doc.gyroPanel ? .gyro : .info
+        }
+        nonmutating set {
+            guard let owner, let doc = owner.host.session.original(item.filePath) else { return }
+            _ = try? owner.host.session.execute(.gyroPanel, doc: doc.id, enabled: newValue == .gyro)
+        }
+    }
 
     private enum InspectorTab: Hashable {
         case info, gyro
@@ -15,7 +25,7 @@ struct PhotoInfoPanel: View {
     var body: some View {
         if item.isVideo {
             VStack(spacing: 0) {
-                Picker("", selection: $selectedTab) {
+                Picker("", selection: Binding(get: { selectedTab }, set: { selectedTab = $0 })) {
                     Text("Info").tag(InspectorTab.info)
                     Text("Gyro").tag(InspectorTab.gyro)
                 }
@@ -27,8 +37,9 @@ struct PhotoInfoPanel: View {
                 case .info:
                     infoForm
                 case .gyro:
-                    if let binding = gyroConfigBinding {
-                        GyroConfigSection(gyroConfigJson: binding)
+                    if let owner, owner.host.session.detail?.filePath == item.filePath,
+                       let doc = owner.host.session.original(item.filePath) {
+                        GyroConfigSection(owner: owner, id: doc.id, photo: item)
                     } else {
                         Text("No video selected")
                             .foregroundStyle(.secondary)
@@ -345,7 +356,11 @@ struct PhotoInfoPanel: View {
 // MARK: - Per-Video Gyro Config
 
 private struct GyroConfigSection: View {
-    @Binding var gyroConfigJson: String?
+    let owner: WindowSession
+    let id: String
+    let photo: PhotoItem
+    @Query private var folders: [ScannedFolder]
+    private var document: SpectrumSession.Document? { try? owner.host.session.document(id) }
 
     // Global settings (read-only, for "Copy from Global" and display)
     @AppStorage("gyroSmooth") private var globalSmooth: Double = 0.5
@@ -369,11 +384,19 @@ private struct GyroConfigSection: View {
     @AppStorage("gyroSmoothnessYaw") private var globalSmoothnessYaw: Double = 0
     @AppStorage("gyroSmoothnessRoll") private var globalSmoothnessRoll: Double = 0
 
-    @State private var config = GyroConfig()
+    private var config: GyroConfig {
+        get {
+            if let draft = document?.gyroDraft { return draft }
+            guard let json = document?.current.gyro,
+                  let decoded = try? JSONDecoder().decode(GyroConfig.self, from: Data(json.utf8))
+            else { return globalConfig() }
+            return decoded
+        }
+        nonmutating set { _ = try? owner.host.session.execute(.gyroDraft, doc: id, gyro: newValue) }
+    }
 
-    private var hasCustom: Bool { gyroConfigJson != nil }
-
-    @State private var dirty = false
+    private var hasCustom: Bool { document?.current.gyro != nil || document?.gyroDraft != nil }
+    private var dirty: Bool { document?.gyroDraft != nil }
 
     var body: some View {
         Form {
@@ -385,8 +408,7 @@ private struct GyroConfigSection: View {
                             config = globalConfig()
                             save()
                         } else {
-                            gyroConfigJson = nil
-                            dirty = false
+                            save(reset: true)
                         }
                     }
                 ))
@@ -402,18 +424,15 @@ private struct GyroConfigSection: View {
                 Section {
                     Button("Apply") {
                         save()
-                        dirty = false
                     }
                     .disabled(!dirty)
 
                     HStack {
                         Button("Copy from Global") {
                             config = globalConfig()
-                            dirty = true
                         }
                         Button("Reset to Global") {
-                            gyroConfigJson = nil
-                            dirty = false
+                            save(reset: true)
                         }
                     }
                     .font(.caption)
@@ -424,7 +443,6 @@ private struct GyroConfigSection: View {
                         .onChange(of: config.horizonLockEnabled) { _, on in
                             if on && config.horizonLockAmount < 0.01 {
                                 config.horizonLockAmount = 1.0
-                                dirty = true
                             }
                         }
                     if config.horizonLockEnabled {
@@ -478,7 +496,6 @@ private struct GyroConfigSection: View {
                             get: { config.imuOrientation ?? "" },
                             set: { newValue in
                                 config.imuOrientation = newValue.isEmpty ? nil : newValue
-                                dirty = true
                             }
                         ))
                             .frame(width: 80)
@@ -518,7 +535,6 @@ private struct GyroConfigSection: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { load() }
     }
 
     // MARK: - Helpers
@@ -549,26 +565,20 @@ private struct GyroConfigSection: View {
         )
     }
 
-    private func load() {
-        guard let json = gyroConfigJson,
-              let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(GyroConfig.self, from: data)
-        else { return }
-        config = decoded
+    private func save(reset: Bool = false) {
+        do {
+            let command: SpectrumSession.Command = reset ? (document?.current.gyro == nil ? .gyroCancel : .gyroReset) : .gyroApply
+            try owner.edit(command, document: id, orientation: photo.orientation ?? 1,
+                           bookmark: photo.resolveBookmarkData(from: folders))
+        } catch { owner.saveError = String(describing: error) }
     }
 
-    private func save() {
-        guard let data = try? JSONEncoder().encode(config) else { return }
-        gyroConfigJson = String(data: data, encoding: .utf8)
-    }
-
-    /// Two-way binding to a GyroConfig property. Only updates local state; user must press Apply.
+    /// A draft belongs to this video until Apply or Reset.
     private func binding<T>(_ keyPath: WritableKeyPath<GyroConfig, T>) -> Binding<T> {
         Binding(
             get: { config[keyPath: keyPath] },
             set: { newValue in
                 config[keyPath: keyPath] = newValue
-                dirty = true
             }
         )
     }

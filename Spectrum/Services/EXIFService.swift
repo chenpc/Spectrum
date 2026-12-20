@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import CoreLocation
 
-struct EXIFData {
+struct EXIFData: Encodable {
     var dateTaken: Date?
     var cameraMake: String?
     var cameraModel: String?

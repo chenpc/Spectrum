@@ -83,6 +83,12 @@ final class GyroCore: @unchecked Sendable {
     /// Lens correction amount from config (matches gyroflow-core's auto-zoom).
     private(set) var lensCorrectionAmount: Float = 1.0
 
+    private let libraryPath: String?
+
+    init(libraryPath: String? = GyroCore.dylibPath) {
+        self.libraryPath = libraryPath
+    }
+
     // ── dylib search paths ────────────────────────────────────────────────────
 
     /// Search for libgyrocore_c.dylib in order.
@@ -138,7 +144,7 @@ final class GyroCore: @unchecked Sendable {
                config:    GyroConfig = GyroConfig(),
                onReady:   @Sendable @escaping () -> Void,
                onError:   @Sendable @escaping (String) -> Void) {
-        guard let dylibPath = Self.dylibPath else {
+        guard let dylibPath = libraryPath else {
             onError("libgyrocore_c.dylib not found")
             return
         }

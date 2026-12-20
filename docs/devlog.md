@@ -1330,3 +1330,71 @@ Sony 相機有多種 Picture Profile（PP），每種對應不同的 gamma curve
 另補上「fixture 可解碼（且為 10-bit）」的前置斷言——原本「應為 nil」的測試在檔案無法解碼時也會通過。注意：舊檔仍存在於 git 歷史中；若日後 `detectHDR` 加入讀取 Sony MakerNote 的判斷，合成檔不含這些欄位，需另備樣本。
 
 **修改的檔案：** SpectrumTests/ImageHDRDetectionTests.swift、SpectrumTests/Fixtures/（新增 hlg_mislabeled_srgb.heic、slog3_mislabeled_srgb.heic，刪除 3 張 HIF）、tools/fixtures/make_hlg_synthetic_fixture.swift、Spectrum.xcodeproj/project.pbxproj
+
+## 2026-12-19 — 照片編輯 Session 與無視窗自動化
+
+**類型：** Refactor / Feature
+
+**問題：** 照片編輯依賴詳情頁，腳本與測試無法直接操作相同的文件狀態。
+
+**根因／做法：** 將旋轉、翻轉、裁切、還原與歷史移入 SpectrumSession。GUI 按鈕與 CLI、MCP 共用編輯命令，GUI 依序寫入 XMP。無視窗宿主分離讀寫目錄，支援多文件、PNG 預覽與另存新 XMP。新增 Session 單元測試和 stdio 整合測試。
+
+**修改的檔案：** SpectrumSession.swift、PhotoDetailView.swift、XMPSidecarService.swift、Spectrum.xcodeproj、CLI、build-cli.sh、EditOpTests.swift、docs/SESSION.md、README.md。
+
+## 2026-12-19 — 視窗 Session、Live MCP 與背景匯出
+
+**類型：** Refactor / Feature
+
+**問題：** 編輯歷史跟著詳情頁消失，MCP 無法連線既有視窗，預覽也會阻塞查詢。
+
+**根因／做法：** 將 Session 移到視窗，加入預設關閉的 Automation 設定、loopback 雙向驗證和目錄權限檢查。背景預覽與 PNG 匯出使用快照，支援工作清單、取消和關檔撤銷。新增跨行程 Live 測試及工作生命週期測試。
+
+**修改的檔案：** Spectrum/Services/Session*.swift、WindowSession.swift、SpectrumSession.swift、ContentView.swift、PhotoDetailView.swift、SettingsView.swift、CLI、EditOpTests.swift、docs/SESSION.md。
+
+## 2026-12-19 — 影片、Gyro 設定與網格選取共用 Session
+
+**類型：** Feature / Refactor / Bug Fix
+
+**問題：** 影片控制與媒體選取只存在檢視中。暫停時若沒有新的 Metal 畫格，定位後回報的時間也會停在原處。
+
+**根因／做法：** Session 管理播放位置與 Gyro 自訂設定。AVFoundation 透過已開啟的檔案描述符分段讀取影片，背景工作依快照擷取畫格。AVPlayer 確認定位後同步時間。載入設定不再自動寫入 XMP。媒體網格使用共用選取模型，新增目錄分頁、檔名篩選、複製編輯及文件複本。存檔目標依讀寫授權建立，另存後保留新路徑並檢查外部更動。
+
+**修改的檔案：** SpectrumSession.swift、SessionVideo.swift、SessionLibrary.swift、SessionHost.swift、SessionMedia.swift、GyroConfig.swift、PhotoDetailView.swift、PhotoGridView.swift、AVFMetalView.swift、VideoController.swift、CLI、SpectrumTests、docs/SESSION.md。
+
+## 2026-12-19 — 共用 TCP Session 與可取消的批次匯出
+
+**類型：** Feature / Refactor / Bug Fix
+
+**問題：** Live 的工作啟動和取消存在順序競爭，批次無法等待背景匯出，多個無視窗客戶端也無法共用文件。
+
+**根因／做法：** 增加獨立的本機 TCP 伺服器和雙向驗證。Session 在回覆工作 ID 前登記工作，輪詢時才發布暫存結果。加入執行前撤回與執行後逾時的區分。批次在匯出時暫停，取消保留先前步驟。進度只在有 token 時通知，預覽不再重複增加視窗編輯版本。
+
+**修改的檔案：** SessionControl.swift、SessionRender.swift、SessionHost.swift、SessionMedia.swift、WindowSession.swift、CLI、build-cli.sh、EditOpTests.swift、docs/SESSION.md。
+
+## 2026-12-19　共用媒體資訊、JPEG 匯出與顯示設定
+
+Session 讀取照片 EXIF、HDR 和影片格式。桌面與命令共用 HLG 轉 SDR JPEG 流程，依序套用原始方向與編輯。縮放和 EDR 偏好隨文件保留，切換文件不會把偏好寫進 XMP。
+
+桌面非同步寫入 XMP 成功後只標記當次寫出的版本，失敗保留未儲存狀態。重新進入詳情頁時保留 Session 尚未儲存的編輯。Session 和播放器測試移到 SpectrumSessionTests.swift，新增 HLG 輸出、儲存版本與顯示偏好的測試。CLI smoke test 一併驗證 EXIF 和影片資訊。
+
+## 2026-12-19　桌面改由 Session 管理文件和工具
+
+移除詳情頁、網格和 LibraryViewModel 之間的編輯回寫。WindowSession 持有各視窗的匯入及檔案剪貼簿，SpectrumSession 管理瀏覽位置、選取、詳情、裁切、Live Photo、播放、音量和 Gyro 草稿。桌面編輯依顯示中的文件 ID 執行，XMP 由視窗排隊寫入。Live 修改不觸發自動儲存。
+
+新增 ui_inspect、草稿及影音命令。測試涵蓋背景文件、重掃、儲存競爭、跨視窗隔離、Live Photo 畫格、SwiftUI 播放器和 CLI/MCP。使用方式見 docs/SESSION.md。
+
+## 2026-12-20　補齊 Session 瀏覽、檔案與桌面操作
+
+對照 cli-mcp-session.md，補上跨介面的網格導覽、多選、搜尋、詳情切換、縮放、播放緩衝、匯入掃描、建立及更名資料夾、複製原檔。CLI run --live 與 MCP 可操作同一視窗。Live 桌面請求只接受列舉的動作，檔案剪貼與移到垃圾桶保留本機確認。詳見 SESSION.md。
+
+macOS 建置成功。直接執行 XCTest 共 333 項，331 通過、2 項 HLG 測試跳過、0 失敗。CLI、serve、MCP 與 Live 重連測試通過。MCP 測試改按請求 ID 配對非同步結果。XCUITest 啟用自動化逾時，未驗證完整桌面點擊流程。未載入 GyroCore 動態函式庫，未驗證實際防震輸出。
+
+## 2026-12-20　GyroCore 與跨行程 SwiftUI 整合測試
+
+以現有 Rust 工具鏈、離線快取與本專案 Cargo.lock 建置 gyro-wrapper。App 內的 libgyrocore_c.dylib 通過簽章驗證。更新建置階段，納入 Cargo.lock 變更並傳遞建置失敗。修正舊版 ABI 註解。用合成 200 Hz CAMM 軌道測試 Swift 載入原生函式庫及首幀防震矩陣。
+
+CLI/Tests/gui.sh 以隔離的連線目錄驗證 CLI、MCP 對 SwiftUI 播放圖層和 AVPlayer 暫停定位的影響。335 項中 333 通過，2 項 HLG 測試跳過。CLI、serve、MCP、Live 重連測試通過。完整 XCUITest 以本機簽署啟動兩次，均在 macOS 要求身分驗證時逾時，尚未執行 UI 測試案例。
+
+## 2026-12-20　完成 macOS GUI 端對端與 Live 視窗驗證
+
+完成本機系統驗證後，`./test.sh -u --adhoc` 的 91 項 XCUITest 全數通過，耗時約 20 分 43 秒。另為自動化授權開關加入可存取性識別碼，以獨立配置建置並執行 LiveWindowUITests，1 項通過。確認 CLI 開圖、GUI 切換資訊面板後兩端讀回、MCP 切至影片與 CLI 返回網格。兩輪合計 92 項通過、0 失敗、0 跳過。未變更系統自動化驗證政策。

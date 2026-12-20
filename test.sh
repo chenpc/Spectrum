@@ -13,6 +13,7 @@ mkdir -p "$BUILD_DIR"
 FILTER=""          # -only-testing value (e.g. GyroConfigTests, ImageHDRDetectionTests/testDetectHDR_sdrJPEG)
 VERBOSE=0
 CLEAN=0
+ADHOC=0
 UI_TEST=0          # -u: run UI tests instead of unit tests
 
 usage() {
@@ -31,17 +32,17 @@ usage() {
     echo "  $0 -t EditOpTests/testRotateThenCrop  # Run one test method"
     echo "  $0 -c                                 # Clean + test"
     echo ""
-    echo "E2E Usability Tests (UI tests, requires Apple Developer signing):"
+    echo "E2E Usability Tests (UI tests, use --adhoc for local signing):"
     echo "  $0 -u                                 # Run all UI tests"
-    echo "  $0 -u -t E2EUsabilityTests            # Run e2e usability suite"
+    echo "  $0 -u --adhoc                          # Local macOS UI tests without a development team"
     echo "  $0 -u -t E2EUsabilityTests/test01_FolderAppearsInSidebar  # Quick smoke test"
     echo ""
     echo "  E2E test fixtures: SpectrumUITests/E2EFixtures/"
     echo "  (5 JPEG photos + 1 MP4 video, free stock media)"
     echo ""
     echo "  Note: UI tests launch the real app and require:"
-    echo "    1. Apple Development certificate in Keychain"
-    echo "    2. Apple ID logged in to Xcode (Settings → Accounts)"
+    echo "    1. Apple Development certificate in Keychain unless using --adhoc"
+    echo "    2. Apple ID logged in to Xcode unless using --adhoc"
     echo "    3. Automation permission granted on first run (click OK)"
     echo "  On CI (GitHub Actions macos runner) these run without a display."
     echo ""
@@ -54,6 +55,7 @@ usage() {
 while [[ $# -gt 0 ]]; do
     case $1 in
         -t|--test)   FILTER="$2"; shift 2 ;;
+        --adhoc)       ADHOC=1; shift ;;
         -u|--ui)     UI_TEST=1; shift ;;
         -v|--verbose) VERBOSE=1; shift ;;
         -c|--clean)  CLEAN=1; shift ;;
@@ -99,8 +101,15 @@ if [ "$UI_TEST" -eq 1 ]; then
         -destination 'platform=macOS'
         "$ONLY_TESTING"
         -derivedDataPath "$BUILD_DIR/DerivedData"
-        -allowProvisioningUpdates
+        -parallel-testing-enabled NO
     )
+    if [ "$ADHOC" -eq 1 ]; then
+        XCODEBUILD_CMD+=(CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual)
+    else
+        XCODEBUILD_CMD+=(-allowProvisioningUpdates)
+    fi
+    /usr/bin/automationmodetool || true
+    echo "If macOS asks to Enable UI Automation, authenticate on this Mac within 60 seconds."
 else
     # Unit Tests：不需啟動 app，關掉簽署加速 build
     XCODEBUILD_CMD=(
@@ -134,6 +143,9 @@ if grep -q "TEST SUCCEEDED" "$LOG"; then
 else
     echo "✗ TEST FAILED"
     echo ""
+    if grep -q "Timed out while enabling automation mode" "$LOG"; then
+        echo "macOS did not enable UI automation. Unlock the desktop, rerun and approve the system prompt."
+    fi
     echo "Failures:"
     grep -A2 "failed\|error:" "$LOG" | head -30
     echo ""

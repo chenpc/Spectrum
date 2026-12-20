@@ -12,6 +12,11 @@ enum XMPSidecarService {
     /// Write XMP sidecar. Caller must ensure security scope is active.
     static func write(edit: CompositeEdit, originalOrientation: Int,
                       gyroConfig: String? = nil, for imageURL: URL) throws {
+        let xml = encode(edit: edit, originalOrientation: originalOrientation, gyroConfig: gyroConfig)
+        try xml.write(to: sidecarURL(for: imageURL), atomically: true, encoding: .utf8)
+    }
+
+    static func encode(edit: CompositeEdit, originalOrientation: Int, gyroConfig: String?) -> String {
         let (exifR, exifH) = exifOrientationToTransform(originalOrientation)
         let editR = edit.rotation
         let editH = edit.flipH
@@ -63,11 +68,25 @@ enum XMPSidecarService {
         <?xpacket end="w"?>
         """
 
-        let url = sidecarURL(for: imageURL)
-        try xml.write(to: url, atomically: true, encoding: .utf8)
+        return xml
     }
 
     struct SidecarData {
+        // CompositeEdit applies a horizontal reflection before the rotation.
+        func operations() throws -> [EditOp] {
+            var result = [EditOp]()
+            if flipH { result.append(.flipH) }
+            if rotation != 0 { result.append(.rotate(rotation)) }
+            if let crop {
+                guard crop.x >= 0, crop.y >= 0, crop.width > 0, crop.height > 0,
+                      crop.x + crop.width <= 1, crop.y + crop.height <= 1 else {
+                    throw SessionError("Invalid XMP crop")
+                }
+                result.append(.crop(crop))
+            }
+            return result
+        }
+
         var rotation: Int = 0
         var flipH: Bool = false
         var crop: CropRect? = nil
@@ -79,8 +98,12 @@ enum XMPSidecarService {
         let url = findSidecar(for: imageURL)
         guard let url else { return nil }
 
-        guard let data = try? Data(contentsOf: url),
-              let doc = try? XMLDocument(data: data) else { return nil }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return decode(data, originalOrientation: originalOrientation)
+    }
+
+    static func decode(_ data: Data, originalOrientation: Int) -> SidecarData? {
+        guard let doc = try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever) else { return nil }
 
         guard let desc = findDescription(in: doc) else { return nil }
 
@@ -195,7 +218,7 @@ enum XMPSidecarService {
 
     /// Convert EXIF orientation tag (1-8) to (rotation, flipH).
     /// Convention: flip first, then rotate.
-    private static func exifOrientationToTransform(_ ori: Int) -> (rotation: Int, flipH: Bool) {
+    static func exifOrientationToTransform(_ ori: Int) -> (rotation: Int, flipH: Bool) {
         switch ori {
         case 1: return (0, false)
         case 2: return (0, true)

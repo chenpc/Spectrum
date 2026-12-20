@@ -2,6 +2,46 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+enum HDRFormat: Equatable {
+    case gainMap
+    case hlg
+    var badgeLabel: String {
+        switch self { case .gainMap: return "HDR"; case .hlg: return "HLG" }
+    }
+
+    static func detect(source: CGImageSource) -> HDRFormat? {
+        // 1. Gain Map auxiliary data
+        if CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil {
+            return .gainMap
+        }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        // 2. Gain Map via EXIF CustomRendered = 3 (older iPhone)
+        if let exif = props?[kCGImagePropertyExifDictionary] as? [CFString: Any],
+           exif[kCGImagePropertyExifCustomRendered] as? Int == 3 {
+            return .gainMap
+        }
+        // 3. HLG/PQ: ICC profile 名稱含 BT.2100（如「Rec. ITU-R BT.2100 HLG」）。
+        // 只讀 header，免解碼像素；之前用 8×8 縮圖 + FromImageAlways 判斷會
+        // 強制解碼整張主圖（JPEG/HEIC/RAW 每張 ~120ms），grid 大量縮圖時
+        // 是最大的 CPU 熱點（Time Profiler 實測佔 25%）
+        if let profile = props?[kCGImagePropertyProfileName] as? String {
+            return (profile.contains("2100") || profile.contains("HLG")) ? .hlg : nil
+        }
+        // 4. 沒有 profile 名稱才退回縮圖解碼，從 colorspace 判斷
+        let tinyOpts: [CFString: Any] = [
+            kCGImageSourceThumbnailMaxPixelSize: 8,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: false
+        ]
+        if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, tinyOpts as CFDictionary),
+           let cs = cg.colorSpace,
+           CGColorSpaceUsesITUR_2100TF(cs) {
+            return .hlg
+        }
+        return nil
+    }
+}
+
 /// Exports HLG images to SDR JPEG using System ColorSync + Sony-calibrated 1D LUT.
 ///
 /// Pipeline:
@@ -21,9 +61,23 @@ struct HLGExportService {
     // MARK: - Public API
 
     /// Export HLG image to SDR JPEG at the given URL.
-    static func exportAsJPEG(hlgCGImage: CGImage, to url: URL, compressionQuality: Float = 0.95) -> Bool {
-        guard let sdr = renderSDR(hlgCGImage: hlgCGImage) else { return false }
-        return writeJPEG(sdr, to: url, quality: compressionQuality)
+    static func exportAsJPEG(hlgCGImage: CGImage, to url: URL, compressionQuality: Float = 0.95,
+                             orientation: Int = 1, edit: CompositeEdit = .from([])) -> Bool {
+        guard let data = try? encodedJPEG(hlgCGImage, orientation: orientation, edit: edit,
+                                          quality: compressionQuality) else { return false }
+        do { try data.write(to: url, options: .atomic); return true }
+        catch { return false }
+    }
+
+    static func encodedJPEG(_ raw: CGImage, orientation: Int, edit: CompositeEdit,
+                            quality: Float = 0.95) throws -> Data {
+        guard let sdr = renderSDR(hlgCGImage: raw) else { throw SessionError("HLG conversion failed") }
+        let exif = XMPSidecarService.exifOrientationToTransform(orientation)
+        let oriented = try SessionMedia.apply(
+            // Mirrored EXIF rotations assume the mirror follows rotation.
+            CompositeEdit(rotation: exif.flipH ? (360 - exif.rotation) % 360 : exif.rotation, flipH: exif.flipH, crop: nil), to: sdr)
+        let image = try SessionMedia.apply(edit, to: oriented)
+        return try SessionMedia.encode(image, jpegQuality: quality)
     }
 
     /// Render HLG CGImage to SDR pixel buffer (8-bit sRGB).
@@ -60,18 +114,5 @@ struct HLGExportService {
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
         )
-    }
-
-    // MARK: - Private
-
-    private static func writeJPEG(_ image: CGImage, to url: URL, quality: Float) -> Bool {
-        guard let dest = CGImageDestinationCreateWithURL(
-            url as CFURL, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { return false }
-        let props: CFDictionary = [
-            kCGImageDestinationLossyCompressionQuality: quality
-        ] as CFDictionary
-        CGImageDestinationAddImage(dest, image, props)
-        return CGImageDestinationFinalize(dest)
     }
 }

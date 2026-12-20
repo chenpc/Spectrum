@@ -79,3 +79,49 @@ protocol GyroCoreProvider: AnyObject, Sendable {
     var lastFetchMs: Double { get }
     func stop()
 }
+
+extension GyroConfig {
+    /// Lens database paths are host configuration, never an agent-supplied path.
+    static let editableKeys: Set<String> = [
+        "readout_ms", "smooth", "gyro_offset_ms", "integration_method", "imu_orientation",
+        "fov", "lens_correction_amount", "zooming_method", "zooming_algorithm", "adaptive_zoom",
+        "max_zoom", "max_zoom_iterations", "use_gravity_vectors", "video_speed",
+        "horizon_lock_enabled", "horizon_lock_amount", "horizon_lock_roll", "per_axis",
+        "smoothness_pitch", "smoothness_yaw", "smoothness_roll"
+    ]
+
+    static func applying(_ patch: [String:Any], to json: String?) throws -> GyroConfig {
+        guard !patch.isEmpty else { throw SessionError("Expected gyro parameters") }
+        if let unknown = patch.keys.first(where: { !editableKeys.contains($0) }) {
+            throw SessionError("Unknown gyro parameter " + unknown)
+        }
+        let data = try json.map { Data($0.utf8) } ?? JSONEncoder().encode(GyroConfig())
+        guard var object = try JSONSerialization.jsonObject(with: data) as? [String:Any] else {
+            throw SessionError("Invalid gyro configuration")
+        }
+        object.removeValue(forKey: "lens_db_dir")
+        object.merge(patch) { _, new in new }
+        return try JSONDecoder().decode(GyroConfig.self, from: JSONSerialization.data(withJSONObject:object))
+    }
+
+    func sessionJSON() throws -> String {
+        guard (0...1).contains(smooth), (0...1).contains(smoothnessPitch),
+              (0...1).contains(smoothnessYaw), (0...1).contains(smoothnessRoll),
+              (0.1...2).contains(fov), (0...1).contains(lensCorrectionAmount),
+              (0...2).contains(zoomingMethod), (0...1).contains(zoomingAlgorithm),
+              (0.1...15).contains(adaptiveZoom), (100...300).contains(maxZoom),
+              (1...20).contains(maxZoomIterations), (0.1...4).contains(videoSpeed),
+              (0...1).contains(horizonLockAmount), (-180...180).contains(horizonLockRoll),
+              (0...6).contains(integrationMethod ?? 0), gyroOffsetMs.isFinite, readoutMs.isFinite
+        else { throw SessionError("Gyro parameter outside supported range") }
+        if let orientation = imuOrientation, !orientation.isEmpty {
+            guard orientation.utf8.count == 3, Set(orientation.uppercased()) == Set("XYZ")
+            else { throw SessionError("Expected an XYZ axis permutation") }
+        }
+        var copy = self
+        copy.lensDbDir = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try encoder.encode(copy), as: UTF8.self)
+    }
+}

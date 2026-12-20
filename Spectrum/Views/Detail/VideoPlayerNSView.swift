@@ -85,6 +85,7 @@ class VideoPlayerNSView: NSView {
     nonisolated var isBuffering: Bool { metalView.isBuffering }
     nonisolated func setPause(_ paused: Bool) { metalView.setPause(paused) }
     nonisolated func seek(to seconds: Double) { metalView.seek(to: seconds) }
+    func setBuffer(seconds: Double) { metalView.setBuffer(seconds: seconds) }
     nonisolated func setVolume(_ volume: Float) { metalView.setVolume(volume) }
     nonisolated func setMute(_ muted: Bool) { metalView.setMute(muted) }
     var currentVolume: Float { metalView.volume }

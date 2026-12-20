@@ -2,7 +2,7 @@ import SwiftUI
 import AVFoundation
 
 /// Lightweight AVPlayer overlay for Live Photo playback.
-/// Plays a short companion .mov and loops until stopped.
+/// Plays the companion movie once and reports completion to the Session.
 struct LivePhotoPlayerView: NSViewRepresentable {
     let url: URL
     let bookmarkData: Data?
@@ -72,12 +72,17 @@ class LivePhotoNSView: NSView {
         playerLayer?.frame = bounds
     }
 
+    private var playing = false
+
     func play() {
+        guard !playing else { return }
+        playing = true
         player?.seek(to: .zero)
         player?.play()
     }
 
     func stop() {
+        playing = false
         player?.pause()
         player?.seek(to: .zero)
     }

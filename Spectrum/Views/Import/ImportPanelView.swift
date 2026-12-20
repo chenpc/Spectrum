@@ -21,11 +21,11 @@ struct ImportDateGroup: Identifiable {
 @Observable
 @MainActor
 final class ImportPanelModel {
-    static let shared = ImportPanelModel()
 
     var sourceURL: URL?
     var items: [ImportItem] = []
     var isScanning = false
+    private var scanID = UUID()
 
     // MARK: - Copy/Move 多任務進度
     struct ImportTask: Identifiable {
@@ -131,11 +131,12 @@ final class ImportPanelModel {
         panel.prompt = String(localized: "Select")
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        sourceURL = url
-        Task { await scanFolder(url: url) }
+        openFolder(url: url)
     }
 
     func scanFolder(url: URL) async {
+        let generation = UUID()
+        scanID = generation
         isScanning = true
         items = []
         await Task.yield()  // 讓 SwiftUI 先 render 掃描狀態再開始工作
@@ -148,22 +149,24 @@ final class ImportPanelModel {
             }
         }
         var batchCount = 0
+        defer { if scopeStarted { url.stopAccessingSecurityScopedResource() } }
         for await item in stream {
+            guard generation == scanID else { return }
             items.append(item)
             batchCount += 1
             if batchCount % 10 == 0 {
                 await Task.yield()
             }
         }
-        if scopeStarted { url.stopAccessingSecurityScopedResource() }
-
-        isScanning = false
+        if generation == scanID { isScanning = false }
     }
 
     /// Open a folder directly (without NSOpenPanel), e.g. from grid view context menu.
     func openFolder(url: URL) {
+        let id = UUID()
+        scanID = id
         sourceURL = url
-        Task { await scanFolder(url: url) }
+        Task { if scanID == id { await scanFolder(url: url) } }
     }
 
     /// Remove items that have been moved out
@@ -199,7 +202,17 @@ final class ImportPanelModel {
         return formatter.date(from: dateStr)
     }
 
+    func replaceScan(source: URL, entries: [ImportItem]) {
+        close()
+        sourceURL = source
+        items = entries
+    }
+
     func close() {
+        scanID = UUID()
+        isScanning = false
+        draggedGroup = nil
+        draggedGroupIsCut = false
         sourceURL = nil
         items = []
     }
@@ -228,10 +241,6 @@ struct ImportPanelView: View {
             ImportPanelFooter(model: model)
         }
         .frame(minWidth: 250, idealWidth: 300, maxWidth: 400)
-        .onAppear {
-            // 預設來源：自動掃描 SD 卡；找不到才留在空狀態讓使用者自選資料夾
-            model.autoDetectSDCard()
-        }
     }
 
     private var header: some View {
@@ -292,7 +301,7 @@ struct ImportPanelView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(model.dateGroups) { group in
-                    ImportDateGroupView(group: group)
+                    ImportDateGroupView(group: group, model: model)
                 }
             }
             .padding(4)
@@ -303,7 +312,7 @@ struct ImportPanelView: View {
 struct ImportDateGroupView: View {
     let group: ImportDateGroup
     @State private var isExpanded = true
-    private let model = ImportPanelModel.shared
+    let model: ImportPanelModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -340,20 +349,20 @@ struct ImportDateGroupView: View {
                 // single tap: no-op (prevents double-tap delay from blocking drag)
             }
             .onDrag {
-                ImportPanelModel.shared.draggedGroup = group
-                ImportPanelModel.shared.draggedGroupIsCut = false
+                model.draggedGroup = group
+                model.draggedGroupIsCut = false
                 return NSItemProvider(object: "import-group:\(group.folderName)" as NSString)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("import.group.\(group.folderName)")
             .contextMenu {
                 Button("Copy") {
-                    ImportPanelModel.shared.draggedGroup = group
-                    ImportPanelModel.shared.draggedGroupIsCut = false
+                    model.draggedGroup = group
+                    model.draggedGroupIsCut = false
                 }
                 Button("Cut") {
-                    ImportPanelModel.shared.draggedGroup = group
-                    ImportPanelModel.shared.draggedGroupIsCut = true
+                    model.draggedGroup = group
+                    model.draggedGroupIsCut = true
                 }
             }
 
@@ -368,6 +377,7 @@ struct ImportDateGroupView: View {
                 .padding(.horizontal, 2)
             }
         }
+        .onAppear { isExpanded = model.expandAll }
         .onChange(of: model.expandCollapseToken) { _, _ in
             withAnimation(.easeInOut(duration: 0.2)) { isExpanded = model.expandAll }
         }

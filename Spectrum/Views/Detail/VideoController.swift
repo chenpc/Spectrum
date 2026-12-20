@@ -66,6 +66,11 @@ final class VideoController: @unchecked Sendable {
 
     /// Prevents repeated seek(0) when EOF persists across poll cycles.
     private var didRewindOnEOF = false
+    private var bufferSeconds: Double?
+    @MainActor func setBuffer(seconds: Double) {
+        bufferSeconds = seconds
+        nsView?.setBuffer(seconds: seconds)
+    }
     private weak var nsView: VideoPlayerNSView?
     /// Serial background queue: reads properties off the main thread.
     private let pollQueue = DispatchQueue(label: "com.spectrum.mpv.poll", qos: .utility)
@@ -225,6 +230,8 @@ final class VideoController: @unchecked Sendable {
         }
         // Sync playback + volume/mute state to new view
         view.setPause(!isPlaying)
+        if currentTime > 0 { view.seek(to: currentTime) }
+        if let bufferSeconds { view.setBuffer(seconds: bufferSeconds) }
         view.setVolume(volume)
         view.setMute(isMuted)
         view.startDisplayLink()

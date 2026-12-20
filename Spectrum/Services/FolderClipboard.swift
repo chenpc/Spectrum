@@ -17,12 +17,9 @@ struct ClipboardFiles: Sendable {
 
 @Observable @MainActor
 final class FolderClipboard {
-    static let shared = FolderClipboard()
     private(set) var content: ClipboardFolder?
     private(set) var files: ClipboardFiles?
     var hasContent: Bool { content != nil || files != nil }
-
-    private init() {}
 
     func copy(path: String, bookmarkData: Data) {
         content = ClipboardFolder(sourcePath: path, bookmarkData: bookmarkData, isCut: false)

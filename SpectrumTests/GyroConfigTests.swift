@@ -83,3 +83,33 @@ final class GyroConfigTests: XCTestCase {
         XCTAssertFalse(core.isReady, "Fresh GyroCore should not be ready")
     }
 }
+
+extension GyroConfigTests {
+    func testGyroCoreCanLoadAndInspectVideo() throws {
+        let bundled = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/lib/libgyrocore_c.dylib")
+        let path = FileManager.default.fileExists(atPath: bundled.path) ? bundled.path : GyroCore.dylibPath
+        guard let path else { throw XCTSkip("Build gyro-wrapper to run the native integration test") }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("SpectrumUITests/E2EFixtures/video_01.mp4")
+        let motionVideo = ProcessInfo.processInfo.environment["SPECTRUM_GYRO_VIDEO"]
+        let core = GyroCore(libraryPath: path)
+        defer { core.stop() }
+        let completed = expectation(description: "GyroCore reads video metadata")
+        core.start(videoPath: motionVideo ?? fixture.path, onReady: {
+            XCTAssertNotNil(motionVideo)
+            completed.fulfill()
+        }, onError: { error in
+            XCTAssertNil(motionVideo, error)
+            XCTAssertTrue(error.contains("gyrocore_load failed"), error)
+            completed.fulfill()
+        })
+        wait(for: [completed], timeout: 30)
+        if motionVideo != nil {
+            XCTAssertTrue(core.isReady)
+            let matrix = try XCTUnwrap(core.computeMatrix(frameIdx: 0))
+            XCTAssertFalse(matrix.0.isEmpty)
+            XCTAssertTrue(matrix.0.allSatisfy { $0.isFinite })
+        }
+    }
+}

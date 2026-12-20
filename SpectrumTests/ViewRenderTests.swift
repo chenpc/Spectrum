@@ -86,17 +86,6 @@ final class ViewRenderTests: XCTestCase {
 
     // MARK: - VideoControlBar
 
-    private func makeController(playing: Bool, muted: Bool,
-                                volume: Float, current: Double, duration: Double) -> VideoController {
-        let c = VideoController()
-        c.isPlaying = playing
-        c.currentTime = current
-        c.duration = duration
-        c.isMuted = muted
-        c.volume = volume
-        return c
-    }
-
     func testRenderVideoControlBar_variedState() {
         // Cover play/pause icon, all four speaker icon branches, time formatters
         // (with and without hours), zero/non-zero duration scrubber branch.
@@ -108,10 +97,10 @@ final class ViewRenderTests: XCTestCase {
             (false, false, 0.0,  10,    60),        // volume == 0 (speaker.fill)
         ]
         for (playing, muted, vol, cur, dur) in states {
-            let c = makeController(playing: playing, muted: muted, volume: vol,
-                                   current: cur, duration: dur)
-            render(VideoControlBar(controller: c), height: 80)
-            render(VideoControlBar(controller: c, onPlay: {}), height: 80)
+            var state = SpectrumSession.Playback(duration: dur, volume: Double(vol), muted: muted)
+            state.update(position: cur, playing: playing)
+            render(VideoControlBar(playback: state, onPlay: {}, onSeek: { _ in },
+                                   onMute: {}, onVolume: { _ in }), height: 80)
         }
         XCTAssertTrue(true)
     }
@@ -143,17 +132,9 @@ final class ViewRenderTests: XCTestCase {
         XCTAssertNotNil(host)
     }
 
-    // MARK: - PhotoInfoPanel video branch with injected gyro binding
+    // MARK: - PhotoInfoPanel video branch with a real Session
 
-    /// Provides `gyroConfigBinding` via `.focusedSceneValue` so the video panel's
-    /// gyro tab path can resolve the FocusedValue (the GyroConfigSection itself is
-    /// `private` to PhotoInfoPanel.swift and cannot be constructed directly).
-    private struct GyroHost: View {
-        @State var json: String?
-        var body: some View {
-            PhotoInfoPanel(item: GyroHost.videoItem(), isHDR: false)
-                .focusedSceneValue(\.gyroConfigBinding, $json)
-        }
+    private struct GyroHost {
         static func videoItem() -> PhotoItem {
             var item = PhotoItem(
                 filePath: "/tmp/clip.mov", fileName: "clip.mov",
@@ -168,15 +149,16 @@ final class ViewRenderTests: XCTestCase {
         }
     }
 
-    func testRenderPhotoInfoPanel_videoWithGyroBinding() {
-        // nil gyro config (uses global) and a custom JSON config.
-        render(GyroHost(json: nil))
-        let cfg = GyroConfig()
-        if let data = try? JSONEncoder().encode(cfg),
-           let str = String(data: data, encoding: .utf8) {
-            render(GyroHost(json: str))
+    func testRenderPhotoInfoPanel_videoWithGyroSession() throws {
+        let (container, _) = try makeContainer()
+        let item = GyroHost.videoItem()
+        for json in [nil, try GyroConfig().sessionJSON()] {
+            let owner = WindowSession()
+            owner.host.session.present(item, gyro: json)
+            try owner.host.session.execute(.gyroPanel, enabled: true)
+            render(PhotoInfoPanel(item: item, owner: owner).modelContainer(container))
+            XCTAssertTrue(try owner.host.session.document().gyroPanel)
         }
-        XCTAssertTrue(true)
     }
 
     // MARK: - SwiftData container helpers
@@ -226,10 +208,10 @@ final class ViewRenderTests: XCTestCase {
     // populated SidebarView cannot be host-rendered deterministically. The
     // empty-state branch (above) is stable and covered.
 
-    // MARK: - PhotoGridView (@Query ScannedFolder + LibraryViewModel)
+    // MARK: - PhotoGridView (@Query ScannedFolder + SpectrumSession)
 
-    private func makePopulatedViewModel() -> LibraryViewModel {
-        let vm = LibraryViewModel()
+    private func makePopulatedViewModel() -> SpectrumSession {
+        var vm = SpectrumSession()
         vm.flatPhotos = (0..<5).map { i in
             var item = PhotoItem(
                 filePath: "/tmp/SpectrumTest/AlphaFolder/IMG_\(i).jpg",
@@ -253,36 +235,31 @@ final class ViewRenderTests: XCTestCase {
 
         // folder == nil keeps loadCurrentLevel() a no-op (deterministic, no filesystem),
         // while @Query allFolders still resolves through the injected container.
-        let vm = makePopulatedViewModel()
+        let owner = WindowSession()
+        owner.host.session = makePopulatedViewModel()
 
         // Empty selection.
         render(
             PhotoGridView(
-                viewModel: vm,
-                selectedPhoto: .constant(nil),
-                initialSelection: .constant(nil))
+                owner: owner)
                 .modelContainer(container),
             width: 600, height: 500)
 
         // With an initial selection id + a selected photo to hit onAppear/select paths.
-        let selected = vm.flatPhotos.first
+        owner.host.session.returnToSelection = owner.host.session.flatPhotos.first?.filePath
         render(
             PhotoGridView(
-                viewModel: vm,
-                selectedPhoto: .constant(selected),
-                initialSelection: .constant(selected?.filePath),
                 onDoubleClick: { _ in },
                 onNavigateToSubfolder: { _ in },
-                folder: folders.first)
+                folder: folders.first,
+                owner: owner)
                 .modelContainer(container),
             width: 600, height: 500)
 
         // Empty view model (no photos) -> empty grid body.
         render(
             PhotoGridView(
-                viewModel: LibraryViewModel(),
-                selectedPhoto: .constant(nil),
-                initialSelection: .constant(nil))
+                owner: WindowSession())
                 .modelContainer(container),
             width: 400, height: 400)
 

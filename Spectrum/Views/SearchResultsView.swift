@@ -2,13 +2,25 @@ import SwiftUI
 import SwiftData
 
 struct SearchResultsView: View {
+    let owner: WindowSession
     let query: String
     let folders: [ScannedFolder]
     var onSelectPhoto: (PhotoItem, ScannedFolder) -> Void
     var onSelectFolder: (ScannedFolder, String) -> Void
 
-    @State private var matchedPhotos: [PhotoItem] = []
-    @State private var matchedFolders: [(folder: ScannedFolder, path: String, name: String)] = []
+    private var matchedPhotos: [PhotoItem] {
+        owner.host.session.searchResults.compactMap(\.photo).map(owner.host.session.project)
+    }
+    private var matchedFolders: [(folder: ScannedFolder, path: String, name: String)] {
+        owner.host.session.searchResults.compactMap { match in
+            guard match.kind == "folder", let root = rootFolder(for: match.path) else { return nil }
+            return (root, match.path, match.name)
+        }
+    }
+    private func rootFolder(for path: String) -> ScannedFolder? {
+        folders.filter { path.hasPrefix($0.path == "/" ? "/" : $0.path + "/") }
+            .max { $0.path.count < $1.path.count }
+    }
 
     var body: some View {
         List {
@@ -28,7 +40,7 @@ struct SearchResultsView: View {
                 Section("Photos (\(matchedPhotos.count))") {
                     ForEach(matchedPhotos) { item in
                         Button {
-                            if let folder = folders.first(where: { item.filePath.hasPrefix($0.path) }) {
+                            if let folder = rootFolder(for: item.filePath) {
                                 onSelectPhoto(item, folder)
                             }
                         } label: {
@@ -64,80 +76,24 @@ struct SearchResultsView: View {
     }
 
     private func search(_ text: String) async {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard trimmed.count >= 2 else {
-            matchedPhotos = []
-            matchedFolders = []
-            return
-        }
-        let lower = trimmed.lowercased()
-
-        // Extract Sendable data from SwiftData models before entering detached task
-        let folderInfos: [(path: String, bookmarkData: Data?)] = folders.map {
-            (path: $0.path, bookmarkData: $0.bookmarkData)
-        }
-
-        let (photos, folderResults) = await Task.detached(priority: .userInitiated) { @Sendable () -> ([PhotoItem], [(path: String, name: String)]) in
-            var photos: [PhotoItem] = []
-            var folderMatches: [(path: String, name: String)] = []
-            var seenFolderPaths = Set<String>()
-
-            for folderInfo in folderInfos {
-                // bookmark 失效時退回直接路徑走訪（app 未沙盒化）——
-                // 原本 guard continue 會讓該資料夾完全搜不到
-                BookmarkService.withScopeIfAvailable(folderInfo.bookmarkData) {
-                    walkDirectory(url: URL(fileURLWithPath: folderInfo.path),
-                                  lower: lower,
-                                  photos: &photos,
-                                  folderMatches: &folderMatches,
-                                  seenFolderPaths: &seenFolderPaths)
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return }
+        let sources = folders.map { ($0.path, $0.bookmarkData) }
+        let task = Task.detached(priority: .userInitiated) {
+            var matches = [LibraryEntry]()
+            var seen = Set<String>()
+            for (path, data) in sources {
+                if Task.isCancelled || matches.count >= 200 { break }
+                BookmarkService.withScopeIfAvailable(data) {
+                    guard let root = try? AutomationRoot(path),
+                          let page = try? root.search(".", query: text, limit: 200 - matches.count) else { return }
+                    matches += page.items.filter { seen.insert($0.path).inserted }
                 }
             }
-            photos = Array(photos.prefix(200)).sorted { $0.dateTaken > $1.dateTaken }
-            return (photos, folderMatches)
-        }.value
-
-        matchedPhotos = photos
-        // Re-associate folder paths with ScannedFolder objects
-        matchedFolders = folderResults.compactMap { match -> (folder: ScannedFolder, path: String, name: String)? in
-            guard let folder = folders.first(where: { match.path.hasPrefix($0.path) }) else { return nil }
-            return (folder: folder, path: match.path, name: match.name)
+            return matches.sorted { $0.modified > $1.modified }
         }
-    }
-}
-
-private func walkDirectory(url: URL, lower: String,
-                            photos: inout [PhotoItem],
-                            folderMatches: inout [(path: String, name: String)],
-                            seenFolderPaths: inout Set<String>) {
-    guard let contents = try? FileManager.default.contentsOfDirectory(
-        at: url, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
-        options: [.skipsHiddenFiles]
-    ) else { return }
-
-    for item in contents {
-        let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        if isDir {
-            let name = item.lastPathComponent
-            if name.lowercased().contains(lower), seenFolderPaths.insert(item.path).inserted {
-                folderMatches.append((path: item.path, name: name))
-            }
-            walkDirectory(url: item, lower: lower,
-                          photos: &photos, folderMatches: &folderMatches,
-                          seenFolderPaths: &seenFolderPaths)
-        } else if item.isMediaFile, item.lastPathComponent.lowercased().contains(lower) {
-            let attrs = try? FileManager.default.attributesOfItem(atPath: item.path)
-            let mtime = (attrs?[.modificationDate] as? Date) ?? Date.distantPast
-            let fileSize = (attrs?[.size] as? Int64) ?? 0
-            let photoItem = PhotoItem(
-                filePath: item.path,
-                fileName: item.lastPathComponent,
-                dateTaken: mtime,
-                fileSize: fileSize,
-                isVideo: item.isVideoFile
-            )
-            photos.append(photoItem)
-        }
+        let items = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+        guard !Task.isCancelled, owner.host.session.searchText == text else { return }
+        owner.host.session.searchResults = items
     }
 }
 

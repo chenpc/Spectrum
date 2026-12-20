@@ -116,27 +116,24 @@ enum FolderReader {
 
         // EditOps from XMP sidecar — only when the directory listing saw a sidecar
         let sidecarPath = XMPSidecarService.sidecarURL(for: url).path
-        let editOps = sidecarPaths.contains(sidecarPath) ? readEditOps(imageURL: url) : []
 
-        return PhotoItem(
+
+        var item = PhotoItem(
             filePath: url.path,
             fileName: url.lastPathComponent,
             dateTaken: mtime,
             fileSize: fileSize,
-            isVideo: isVideo,
-            editOps: editOps
+            isVideo: isVideo
         )
+        if sidecarPaths.contains(sidecarPath) { loadEdits(into: &item) }
+        return item
     }
 
-    // MARK: - XMP edit ops
-
-    private static func readEditOps(imageURL: URL) -> [EditOp] {
-        guard let sidecar = XMPSidecarService.read(for: imageURL, originalOrientation: 1) else { return [] }
-        var ops: [EditOp] = []
-        if sidecar.rotation != 0 { ops.append(.rotate(sidecar.rotation)) }
-        if sidecar.flipH { ops.append(.flipH) }
-        if let crop = sidecar.crop { ops.append(.crop(crop)) }
-        return ops
+    static func loadEdits(into item: inout PhotoItem) {
+        let url = item.fileURL
+        if !item.isVideo { item.orientation = EXIFService.readEXIF(from: url).orientation }
+        let sidecar = XMPSidecarService.read(for: url, originalOrientation: item.orientation ?? 1)
+        item.editOps = (try? sidecar?.operations()) ?? []
     }
 
     // MARK: - Subfolders

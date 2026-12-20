@@ -174,3 +174,86 @@ final class E2EUsabilityTests: XCTestCase {
                       "App should still be running after pressing Escape")
     }
 }
+
+#if SPECTRUM_UI_LIVE
+final class LiveWindowUITests: XCTestCase {
+    func testCLIAndMCPDriveTheSameWindow() throws {
+        continueAfterFailure = false
+        let fm = FileManager.default
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let client = source.deletingLastPathComponent().appendingPathComponent("build/gui-client")
+        let sandbox = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let media = sandbox.appendingPathComponent("Media")
+        try fm.createDirectory(at: media, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: sandbox) }
+        for file in ["photo_01.jpg", "video_01.mp4"] {
+            try fm.copyItem(at: source.appendingPathComponent("E2EFixtures/" + file),
+                            to: media.appendingPathComponent(file))
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--userdir", sandbox.path, "--add-folder", media.path]
+        app.launch()
+        defer { app.terminate() }
+        let grid = app.scrollViews["grid.photos"]
+        XCTAssertTrue(grid.images.firstMatch.waitForExistence(timeout: 15))
+        app.typeKey(",", modifierFlags: .command)
+        let tab = app.buttons["Automation"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        tab.click()
+        let allow = app.descendants(matching: .any)["automation.allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        allow.click()
+        let directory = sandbox.appendingPathComponent("connection")
+        let record = directory.appendingPathComponent("agent-connection.json").path
+        for _ in 0..<50 where !fm.fileExists(atPath: record) { Thread.sleep(forTimeInterval: 0.1) }
+        XCTAssertTrue(fm.fileExists(atPath: record))
+        app.typeKey("w", modifierFlags: .command)
+
+        @discardableResult
+        func call(_ tool: String, path: String? = nil, mcp: Bool = false) throws -> [String: Any] {
+            let args = path.map { ["path": $0] } ?? [:]
+            let task = Process()
+            task.executableURL = client
+            task.environment = ["SPECTRUM_TEST_DIR": directory.path]
+            let input = Pipe(), output = Pipe()
+            task.standardInput = input
+            task.standardOutput = output
+            let read = ["--automation-read-root", media.path]
+            let payload = try JSONSerialization.data(withJSONObject: ["tool": tool, "arguments": args] as [String: Any])
+            task.arguments = mcp ? ["mcp"] + read :
+                ["run", "--live"] + read + ["--tool", String(decoding: payload, as: UTF8.self)]
+            try task.run()
+            defer { if task.isRunning { task.terminate() } }
+            if mcp {
+                let request: [String: Any] = ["jsonrpc":"2.0", "id":1, "method":"tools/call",
+                    "params":["name": tool, "arguments": args] as [String: Any]]
+                try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
+            }
+            try input.fileHandleForWriting.close()
+            for _ in 0..<100 where task.isRunning { Thread.sleep(forTimeInterval: 0.1) }
+            XCTAssertFalse(task.isRunning)
+            XCTAssertEqual(task.terminationStatus, 0)
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertNil(reply["error"])
+            guard mcp else { return reply }
+            let result = try XCTUnwrap(reply["result"] as? [String: Any])
+            XCTAssertNotEqual(result["isError"] as? Bool, true, "\(result)")
+            let content = try XCTUnwrap(result["content"] as? [[String: Any]])
+            let text = try XCTUnwrap(content.first?["text"] as? String)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        }
+
+        try call("library_show", path: "photo_01.jpg")
+        XCTAssertTrue(app.buttons["detail.crop"].waitForExistence(timeout: 10))
+        let before = try XCTUnwrap(call("ui_inspect", mcp: true)["inspector"] as? Bool)
+        app.buttons["detail.inspectorToggle"].click()
+        XCTAssertEqual(try call("ui_inspect")["inspector"] as? Bool, !before)
+        XCTAssertEqual(try call("ui_inspect", mcp: true)["inspector"] as? Bool, !before)
+        try call("library_show", path: "video_01.mp4", mcp: true)
+        XCTAssertTrue(app.buttons["video.playPause"].waitForExistence(timeout: 10))
+        try call("library_back")
+        XCTAssertTrue(grid.images.firstMatch.waitForExistence(timeout: 10))
+    }
+}
+#endif

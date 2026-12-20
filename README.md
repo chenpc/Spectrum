@@ -102,3 +102,7 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for prerequisites, build options,
 ## License
 
 [GPL-3.0](LICENSE)
+
+## CLI and MCP
+
+See [Spectrum Session](docs/SESSION.md) for CLI, headless and live MCP control, media selection, photo edits, video frame previews, permissions and tests.

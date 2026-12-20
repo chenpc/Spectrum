@@ -13,6 +13,8 @@ struct SettingsView: View {
             GyroSettingsTab()
                 .tabItem { Label("Gyro", systemImage: "gyroscope") }
                 .accessibilityIdentifier(AccessibilityID.settingsGyro)
+            AutomationSettingsTab()
+                .tabItem { Label("Automation", systemImage: "terminal") }
             // TODO: [Backlog] Face/Object Detection — Vision framework VNDetectFaceRectanglesRequest
         }
         .frame(width: 460, height: 600)
@@ -376,5 +378,32 @@ private struct GyroSettingsTab: View {
             }
             Slider(value: value, in: range, step: step)
         }
+    }
+}
+
+private struct AutomationSettingsTab: View {
+    private let control = DesktopControl.shared
+
+    var body: some View {
+        Form {
+            Section("Local MCP") {
+                Toggle("Allow control of this window", isOn: Binding(
+                    get: { control.enabled }, set: { control.configure($0) }))
+                    .accessibilityIdentifier("automation.allow")
+                Text(control.status).textSelection(.enabled)
+                TextField("Port (0 for automatic)", value: Binding(
+                    get: { control.port }, set: { control.setPort($0) }), format: .number.grouping(.never))
+            }
+            Section("Agent folders") {
+                Text("Clients can read images, edit documents in memory and create XMP and PNG files in these folders. Access ends when the window closes.")
+                ForEach([true, false], id: \.self) { read in
+                    let path = read ? control.readFolder : control.writeFolder
+                    Button(read ? "Choose read folder…" : "Choose write folder…") { control.choose(read: read) }
+                    Text(path.isEmpty ? "Not selected" : path).font(.caption).textSelection(.enabled)
+                }
+                Text("If neither folder is selected, enabling control creates Documents/ArtCraft/Agents/Spectrum for both.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.formStyle(.grouped)
     }
 }

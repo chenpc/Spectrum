@@ -11,9 +11,6 @@ struct SubfolderInfo: Identifiable {
 }
 
 struct PhotoGridView: View {
-    var viewModel: LibraryViewModel
-    @Binding var selectedPhoto: PhotoItem?
-    @Binding var initialSelection: String?
     var onDoubleClick: ((PhotoItem) -> Void)? = nil
     var onNavigateToSubfolder: ((String) -> Void)? = nil
     var folder: ScannedFolder? = nil
@@ -22,15 +19,35 @@ struct PhotoGridView: View {
     @Query(sort: \ScannedFolder.sortOrder) private var allFolders: [ScannedFolder]
 
     // Filesystem state
-    @State private var allItems: [PhotoItem] = []
-    @State private var displayPhotos: [PhotoItem] = []
+    private var displayPhotos: [PhotoItem] {
+        get { session.flatPhotos }
+        nonmutating set { session.flatPhotos = newValue }
+    }
     @State private var scannedSubfolders: [SubfolderInfo] = []
     @State private var isLoading = true
     @State private var isMounting = false
 
     // Selection state
-    @State private var selectedItemIds: Set<String> = []
-    @State private var lastSelectedId: String?
+    let owner: WindowSession
+    private var session: SpectrumSession {
+        get { owner.host.session }
+        nonmutating set { owner.host.session = newValue }
+    }
+    private var selection: SpectrumSession.Selection {
+        get { session.selection }
+        nonmutating set { session.selection = newValue }
+    }
+    private var selectedPhoto: PhotoItem? {
+        displayPhotos.first { $0.filePath == selection.anchor }
+    }
+    private var selectedItemIds: Set<String> {
+        get { selection.paths }
+        nonmutating set { selection.paths = newValue }
+    }
+    private var lastSelectedId: String? {
+        get { selection.anchor }
+        nonmutating set { selection.anchor = newValue }
+    }
 
     // Delete dialogs
     @State private var itemToDelete: PhotoItem? = nil
@@ -43,8 +60,8 @@ struct PhotoGridView: View {
     @State private var permanentDeleteFolders: [SubfolderInfo] = []
 
     // Clipboard, rename, error
-    private let clipboard = FolderClipboard.shared
-    private let importModel = ImportPanelModel.shared
+    private var clipboard: FolderClipboard { owner.files }
+    private var importModel: ImportPanelModel { owner.imports }
     // 文字輸入（rename box、搜尋框）作用中時，發佈 nil focusedSceneValue，
     // 讓裸鍵選單 equivalent（方向鍵/Return/Delete）disabled、不攔截 IME 按鍵。
     private let textFocus = TextInputFocusMonitor.shared
@@ -98,6 +115,10 @@ struct PhotoGridView: View {
 
     var body: some View {
         gridWithModifiers
+            .onChange(of: owner.gridRequest, initial: true) { _, request in
+                if let request { presentRequest(request) }
+            }
+            .onDisappear { owner.gridRequest = nil }
             .alert("Rename Folder", isPresented: Binding(
                 get: { renamingInfo != nil },
                 set: { if !$0 { renamingInfo = nil } }
@@ -179,18 +200,22 @@ struct PhotoGridView: View {
             }
             .contextMenu { gridContextMenu }
             .overlay { loadingOverlay }
-            .task(id: "\(effectivePath ?? "")_\(folderChangeToken)_\(viewModel.editGeneration)") {
+            .task(id: "\(effectivePath ?? "")_\(folderChangeToken)_\(session.refreshGeneration)") {
                 await loadCurrentLevel()
             }
             .onAppear {
-                if let sel = initialSelection {
-                    initialSelection = nil
+                if selection.folder != effectivePath {
+                    selection = SpectrumSession.Selection(folder: effectivePath)
+                }
+                if let sel = session.returnToSelection {
+                    session.returnToSelection = nil
                     selectSingle(sel)
                 }
             }
             .onChange(of: effectivePath) { _, _ in
-                if let sel = initialSelection {
-                    initialSelection = nil
+                selection.folder = effectivePath
+                if let sel = session.returnToSelection {
+                    session.returnToSelection = nil
                     selectedItemIds = [sel]
                     lastSelectedId = sel
                 } else {
@@ -199,7 +224,6 @@ struct PhotoGridView: View {
                 }
                 isMounting = false
                 isLoading = true
-                allItems = []
                 displayPhotos = []
                 scannedSubfolders = []
             }
@@ -274,7 +298,6 @@ struct PhotoGridView: View {
                             .onTapGesture {
                                 selectedItemIds = []
                                 lastSelectedId = nil
-                                syncSelection()
                             }
                     }
                 }
@@ -285,6 +308,10 @@ struct PhotoGridView: View {
                         withAnimation { scrollProxy.scrollTo(newId, anchor: .center) }
                     }
                 }
+            }
+            .onChange(of: geo.size, initial: true) { _, size in
+                session.gridColumns = columnCount
+                session.gridRows = max(1, Int(size.height / 152))
             }
             .focusedSceneValue(\.photoNavigation, textFocus.isTextInputActive ? nil : navigationAction(
                 flatItems: flatItems, columnCount: columnCount, viewHeight: geo.size.height
@@ -375,7 +402,7 @@ struct PhotoGridView: View {
         LazyVGrid(columns: columns, spacing: 2) {
             ForEach(displayPhotos) { item in
                 PhotoThumbnailView(
-                    item: item,
+                    item: session.project(item),
                     isSelected: selectedItemIds.contains(item.filePath),
                     folderBookmarkData: folder?.bookmarkData
                 )
@@ -409,7 +436,7 @@ struct PhotoGridView: View {
                             item: item,
                             bookmarkData: folder?.bookmarkData,
                             allFolders: Array(allFolders),
-                            onDelete: { itemToDelete = item }
+                            onDelete: { itemToDelete = item }, clipboard: clipboard
                         )
                     }
                 }
@@ -441,22 +468,15 @@ struct PhotoGridView: View {
 
         guard !Task.isCancelled else { return }
 
-        allItems = items
-        var merged = items.filter { !$0.isLivePhotoMov }
-        // writeXMPSidecar is async (Task.detached); the grid may reload before
-        // the file is written.  Merge any in-memory edits still held by flatPhotos
-        // so rotate / crop / flip / restore are reflected immediately in thumbnails.
-        for (index, item) in merged.enumerated() {
-            if let flatIdx = viewModel.flatPhotos.firstIndex(where: { $0.filePath == item.filePath }),
-               viewModel.flatPhotos[flatIdx].editOps != item.editOps {
-                merged[index] = viewModel.flatPhotos[flatIdx]
-            }
-        }
-        displayPhotos = merged
+        displayPhotos = items.filter { !$0.isLivePhotoMov }
         scannedSubfolders = subs
             .map { SubfolderInfo(name: $0.name, path: $0.path, coverPath: $0.coverPath, coverDate: $0.coverDate) }
             .sorted { subfoldersAreInOrder($0, $1) }
-        viewModel.flatPhotos = displayPhotos
+        if selection.folder == currentPath {
+            session.gridOrder = buildFlatItems()
+            selectedItemIds.formIntersection(session.gridOrder)
+            if let id = lastSelectedId, !selectedItemIds.contains(id) { lastSelectedId = nil }
+        }
         isLoading = false
     }
 
@@ -485,42 +505,16 @@ struct PhotoGridView: View {
     }
 
     private func navigate(by offset: Int, in flatItems: [String], clamp: Bool = true) {
-        guard !flatItems.isEmpty else { return }
-        guard let current = lastSelectedId,
-              let index = flatItems.firstIndex(of: current) else {
-            selectSingle(flatItems.first!)
-            return
-        }
-        let newIndex = index + offset
-        guard newIndex >= 0 && newIndex < flatItems.count else {
-            if clamp {
-                selectSingle(flatItems[min(max(0, newIndex), flatItems.count - 1)])
-            }
-            return
-        }
-        selectSingle(flatItems[newIndex])
+        selection.move(by: offset, in: flatItems, clamp: clamp)
     }
 
     private func selectSingle(_ id: String) {
-        selectedItemIds = [id]
-        lastSelectedId = id
-        syncSelection()
+        selection.replace([id])
     }
 
     private func selectAll(flatItems: [String]) {
         guard !flatItems.isEmpty else { return }
-        selectedItemIds = Set(flatItems)
-        lastSelectedId = flatItems.last
-        syncSelection()
-    }
-
-    private func syncSelection() {
-        if let id = lastSelectedId,
-           let item = displayPhotos.first(where: { $0.filePath == id }) {
-            selectedPhoto = item
-        } else {
-            selectedPhoto = nil
-        }
+        selection.replace(flatItems)
     }
 
     private func activateSelection() {
@@ -543,26 +537,9 @@ struct PhotoGridView: View {
             }
             selectSingle(id)
         } else if cmd {
-            if selectedItemIds.contains(id) {
-                selectedItemIds.remove(id)
-                if lastSelectedId == id { lastSelectedId = selectedItemIds.first }
-            } else {
-                selectedItemIds.insert(id)
-                lastSelectedId = id
-            }
-            syncSelection()
+            selection.toggle(id)
         } else if shift {
-            let flatItems = buildFlatItems()
-            let anchor = lastSelectedId ?? flatItems.first ?? id
-            if let startIdx = flatItems.firstIndex(of: anchor),
-               let endIdx = flatItems.firstIndex(of: id) {
-                let range = min(startIdx, endIdx)...max(startIdx, endIdx)
-                selectedItemIds = Set(flatItems[range])
-                lastSelectedId = id
-            } else {
-                selectSingle(id)
-            }
-            syncSelection()
+            selection.extend(to: id, in: buildFlatItems())
         }
     }
 
@@ -571,6 +548,45 @@ struct PhotoGridView: View {
             onNavigateToSubfolder?(sf.path)
         } else if let item = displayPhotos.first(where: { $0.filePath == id }) {
             onDoubleClick?(item)
+        }
+    }
+
+    private func presentRequest(_ request: WindowSession.GridRequest) {
+        guard let window = owner.anchor?.window, effectivePath == request.folder,
+              selectedItemIds == request.selection else {
+            owner.gridRequest = nil
+            return
+        }
+        if request.action == "trash" {
+            owner.gridRequest = nil
+            triggerDeleteSelected()
+            return
+        }
+        let alert = NSAlert()
+        let paths = request.selection.sorted()
+        let paste = request.action == "paste"
+        let operation = paste && request.cutting == true ? "move" : request.action
+        alert.messageText = "Spectrum Automation — \(operation)"
+        alert.informativeText = (paste ? "Destination: \(request.folder)\n" : "")
+            + (paste ? request.pastePaths ?? [] : paths).joined(separator: "\n")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Continue")
+        alert.beginSheetModal(for: window) { response in
+            Task { @MainActor in
+                guard owner.gridRequest == request else { return }
+                owner.gridRequest = nil
+                guard response == .alertSecondButtonReturn, effectivePath == request.folder,
+                      selectedItemIds == request.selection else { return }
+                if paste {
+                    guard clipboard.files?.paths == request.pastePaths,
+                          clipboard.files?.isCut == request.cutting else { return }
+                    await performPasteFiles()
+                } else if request.action == "cut" {
+                    clipboard.cutFiles(paths: paths, bookmarkData: folder?.bookmarkData ?? Data())
+                } else {
+                    clipboard.copyFiles(paths: paths, bookmarkData: folder?.bookmarkData ?? Data())
+                }
+            }
         }
     }
 
@@ -606,11 +622,10 @@ struct PhotoGridView: View {
             counter += 1
         }
         do {
-            try FileManager.default.createDirectory(at: dst, withIntermediateDirectories: false)
+            try AutomationRoot(destPath).createFolder(name)
             await loadCurrentLevel()
             let newPath = dst.path
             selectSingle(newPath)
-            selectedPhoto = nil
             if let info = subfolders.first(where: { $0.path == newPath }) {
                 renamingInfo = info
                 renameText = info.name
@@ -623,10 +638,10 @@ struct PhotoGridView: View {
     private func performRename(info: SubfolderInfo, newName: String) async {
         guard !newName.isEmpty, newName != info.name else { return }
         let src = URL(fileURLWithPath: info.path)
-        let dst = src.deletingLastPathComponent().appendingPathComponent(newName)
+        let parent = src.deletingLastPathComponent()
         do {
             try BookmarkService.withScopeIfAvailable(folder?.bookmarkData) {
-                try FileManager.default.moveItem(at: src, to: dst)
+                try AutomationRoot(parent.path).renameFolder(info.name, to: newName)
             }
             await loadCurrentLevel()
         } catch {
@@ -644,7 +659,7 @@ struct PhotoGridView: View {
                                    bookmarkData: folder?.bookmarkData)
             return
         }
-        await performPaste()
+        if clipboard.files != nil { await performPasteFiles() } else { await performPaste() }
     }
 
     private func performPaste() async {
@@ -795,6 +810,7 @@ struct PhotoGridView: View {
         let folderURL = URL(fileURLWithPath: destinationPath).appendingPathComponent(group.folderName)
 
         let taskLabel = "\(isCut ? "Moving" : "Copying") \(group.folderName)"
+        let progressOwner = importModel
         let taskId = importModel.beginImportTask(label: taskLabel, total: group.items.count)
 
         // 整批在單一背景 task 內複製：原本逐檔 await Task.detached 會讓每個
@@ -834,7 +850,7 @@ struct PhotoGridView: View {
                     lastReport = .now
                     let done = processed.count
                     Task { @MainActor in
-                        ImportPanelModel.shared.updateImportTask(taskId, done: done)
+                        progressOwner.updateImportTask(taskId, done: done)
                     }
                 }
             }
@@ -928,19 +944,15 @@ struct PhotoGridView: View {
 
     /// Remove a trashed/deleted photo from local view state (no DB to update).
     private func removeItemFromLocalState(_ item: PhotoItem) {
-        allItems.removeAll { $0.filePath == item.filePath }
         displayPhotos.removeAll { $0.filePath == item.filePath }
-        viewModel.flatPhotos = displayPhotos
         selectedItemIds.remove(item.filePath)
         if lastSelectedId == item.filePath { lastSelectedId = selectedItemIds.first }
-        if selectedPhoto?.filePath == item.filePath { selectedPhoto = nil }
     }
 
     private func clearSubfolderSelection(_ info: SubfolderInfo) {
         selectedItemIds.remove(info.path)
         if lastSelectedId == info.path {
             lastSelectedId = selectedItemIds.first
-            selectedPhoto = nil
         }
     }
 
@@ -1078,7 +1090,7 @@ struct PhotoContextMenu: View {
     var bookmarkData: Data? = nil
     var allFolders: [ScannedFolder] = []
     var onDelete: (() -> Void)? = nil
-    private let clipboard = FolderClipboard.shared
+    let clipboard: FolderClipboard
 
     var body: some View {
         Button("Copy") {

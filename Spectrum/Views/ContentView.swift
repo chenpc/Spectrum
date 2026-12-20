@@ -64,19 +64,11 @@ struct MpvPlayPauseKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
-struct GyroConfigBindingKey: FocusedValueKey {
-    typealias Value = Binding<String?>
-}
-
 struct VideoControllerKey: FocusedValueKey {
     typealias Value = VideoController
 }
 
 extension FocusedValues {
-    var gyroConfigBinding: Binding<String?>? {
-        get { self[GyroConfigBindingKey.self] }
-        set { self[GyroConfigBindingKey.self] = newValue }
-    }
     var videoController: VideoController? {
         get { self[VideoControllerKey.self] }
         set { self[VideoControllerKey.self] = newValue }
@@ -143,45 +135,73 @@ private final class EscapeKeyMonitor {
     }
 }
 
+private struct SessionAnchor: NSViewRepresentable {
+    let owner: WindowSession
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        owner.anchor = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 struct ContentView: View {
-    @State private var selectedSidebarItem: SidebarItem?
-    @State private var selectedPhoto: PhotoItem?
-    @State private var detailPhoto: PhotoItem?
-    /// Retains the last non-nil detailPhoto so in-flight async Tasks in PhotoDetailView
-    /// can still read the binding safely after the user exits detail view (detailPhoto → nil).
-    /// Without this, the force-unwrap in photoDetail()'s Binding would crash on any
-    /// late Task that reads photo.filePath after teardown begins.
-    @State private var lastDetailPhoto: PhotoItem?
-    @State private var showInspector = false
-    @State private var showImportPanel = false
-    private let importModel = ImportPanelModel.shared
-    @State private var isPhotoHDR = false
+    @Environment(\.controlActiveState) private var windowActivity
+    private var selectedSidebarItem: SidebarItem? {
+        get {
+            let state = windowSession.host.session
+            guard let root = allFolders.first(where: { $0.path == state.sidebarRoot }),
+                  let path = state.selection.folder else { return nil }
+            return path == root.path ? .folder(root) : .subfolder(root, path)
+        }
+        nonmutating set {
+            switch newValue {
+            case .folder(let folder): windowSession.host.session.browse(root: folder.path, folder: folder.path)
+            case .subfolder(let root, let path): windowSession.host.session.browse(root: root.path, folder: path)
+            case nil: windowSession.host.session.browse(root: nil, folder: nil)
+            }
+        }
+    }
+    private var selectedPhoto: PhotoItem? {
+        guard let path = windowSession.host.session.selection.anchor,
+              let item = windowSession.host.session.flatPhotos.first(where: { $0.filePath == path }) else { return nil }
+        return windowSession.host.session.project(item)
+    }
+    private var detailPhoto: PhotoItem? {
+        get { windowSession.host.session.detail }
+        nonmutating set {
+            windowSession.present(newValue, bookmark: newValue?.resolveBookmarkData(from: allFolders))
+        }
+    }
+    private var importModel: ImportPanelModel { windowSession.imports }
     @State private var isFullScreen = false
-    @State private var viewModel = LibraryViewModel()
+    @State private var windowSession = WindowSession()
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var savedColumnVisibility = NavigationSplitViewVisibility.all
     @State private var thumbnailCacheState = ThumbnailCacheState.shared
     @State private var escapeMonitor = EscapeKeyMonitor()
     // 文字輸入作用中時停用 detail view 的方向鍵導航（見 PhotoGridView 同名屬性）
     private let textFocus = TextInputFocusMonitor.shared
-    @State private var searchText = ""
-    @AppStorage("appearanceMode") private var appearanceMode: String = "system"
+
+    @AppStorage("appearanceMode") private var defaultTheme: String = "system"
+    @AppStorage("preferredBufferDuration") private var defaultBuffer = 5.0
+    @AppStorage("showDiagBadge") private var defaultDiagnostics = true
+    private var appearanceMode: String { windowSession.host.session.theme ?? defaultTheme }
     @AppStorage("lastFolderPath") private var lastFolderPath: String = ""
     @AppStorage("lastSubfolderPath") private var lastSubfolderPath: String = ""
-    /// Path to pre-select when grid appears (after leaving detail or navigating to parent).
-    @State private var returnToSelection: String?
+
     @Query(sort: \ScannedFolder.sortOrder) private var allFolders: [ScannedFolder]
 
     private var detailNavigation: PhotoNavigationAction {
         let current = detailPhoto
         return PhotoNavigationAction(
             navigateLeft: {
-                if let nav = viewModel.navigatePhoto(from: current, direction: -1) {
+                if let nav = windowSession.host.session.navigatePhoto(from: current, direction: -1) {
                     detailPhoto = nav
                 }
             },
             navigateRight: {
-                if let nav = viewModel.navigatePhoto(from: current, direction: 1) {
+                if let nav = windowSession.host.session.navigatePhoto(from: current, direction: 1) {
                     detailPhoto = nav
                 }
             },
@@ -195,12 +215,30 @@ struct ContentView: View {
 
     var body: some View {
         normalContent
+        .background(SessionAnchor(owner: windowSession).frame(width: 0, height: 0))
         .onAppear {
+            windowSession.host.session.mountedRoots = allFolders.map(\.path)
+            windowSession.host.session.bufferSeconds = Int(defaultBuffer)
+            windowSession.host.session.theme = defaultTheme
+            windowSession.host.session.diagnostics = defaultDiagnostics
+            windowSession.attach()
             escapeMonitor.start()
             // --import-source CLI 參數（e2e 測試）：直接開啟 import 來源
             if let src = AppLaunchArgs.shared.importSource {
                 importModel.openFolder(url: src)
             }
+        }
+        .onChange(of: defaultBuffer) { _, value in windowSession.host.session.bufferSeconds = Int(value) }
+        .onChange(of: defaultTheme) { _, value in windowSession.host.session.theme = value }
+        .onChange(of: defaultDiagnostics) { _, value in windowSession.host.session.diagnostics = value }
+        .onDisappear { windowSession.detach() }
+        .alert("Could not save edits", isPresented: Binding(
+            get: { windowSession.saveError != nil },
+            set: { if !$0 { windowSession.saveError = nil } }
+        )) { Button("OK") { windowSession.saveError = nil } }
+        message: { Text(windowSession.saveError ?? "") }
+        .onChange(of: windowActivity) { _, state in
+            if state == .key { windowSession.attach() }
         }
         .onChange(of: escapeMonitor.escaped) { _, _ in handleEscape() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in
@@ -212,7 +250,7 @@ struct ContentView: View {
                 columnVisibility = .detailOnly
                 NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)
             }
-            showInspector = false
+            windowSession.host.session.inspectorVisible = false
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { notification in
             if let window = notification.object as? NSWindow {
@@ -231,14 +269,7 @@ struct ContentView: View {
         }
         .preferredColorScheme(appearanceMode == "light" ? .light : appearanceMode == "dark" ? .dark : nil)
         .environment(\.thumbnailCacheState, thumbnailCacheState)
-        .onChange(of: detailPhoto?.filePath) { _, _ in
-            // Keep lastDetailPhoto in sync whenever a new photo opens — ensures
-            // the Binding fallback in photoDetail() always has a valid reference.
-            if let new = detailPhoto { lastDetailPhoto = new }
-        }
         .onChange(of: selectedSidebarItem) { _, newItem in
-            detailPhoto = nil
-            selectedPhoto = nil
             // Persist last browsed location
             switch newItem {
             case .folder(let f):
@@ -252,7 +283,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: importModel.sourceURL) { _, newURL in
-            if newURL != nil { showImportPanel = true }
+            if newURL != nil { windowSession.host.session.importPanelVisible = true }
         }
         .task {
             // Start FSEvents monitoring for all folders
@@ -271,8 +302,10 @@ struct ContentView: View {
             }
         }
         .onChange(of: allFolders.map(\.path)) { old, new in
+            windowSession.host.session.mountedRoots = new
             let added = Set(new).subtracting(old)
             let removed = Set(old).subtracting(new)
+            if let root = windowSession.host.session.sidebarRoot, removed.contains(root) { selectedSidebarItem = nil }
             for path in added { FolderMonitor.shared.startMonitoring(path: path) }
             for path in removed { FolderMonitor.shared.stopMonitoring(path: path) }
         }
@@ -282,22 +315,26 @@ struct ContentView: View {
     private var normalContent: some View {
         HStack(spacing: 0) {
             NavigationSplitView(columnVisibility: $columnVisibility) {
-                SidebarView(selection: $selectedSidebarItem,
-                            onImport: { showImportPanel.toggle() })
+                SidebarView(selection: Binding(get: { selectedSidebarItem }, set: { selectedSidebarItem = $0 }),
+                            onImport: {
+                                windowSession.host.session.importPanelVisible.toggle()
+                                if windowSession.host.session.importPanelVisible { importModel.autoDetectSDCard() }
+                            })
             } detail: {
                 Group {
-                    if !searchText.isEmpty {
+                    if !windowSession.host.session.searchText.isEmpty {
                         SearchResultsView(
-                            query: searchText,
+                            owner: windowSession,
+                            query: windowSession.host.session.searchText,
                             folders: allFolders,
                             onSelectPhoto: { item, folder in
-                                searchText = ""
+                                windowSession.host.session.searchText = ""
                                 selectedSidebarItem = .subfolder(folder, URL(fileURLWithPath: item.filePath).deletingLastPathComponent().path)
-                                returnToSelection = item.filePath
+                                windowSession.host.session.returnToSelection = item.filePath
                                 detailPhoto = item
                             },
                             onSelectFolder: { folder, path in
-                                searchText = ""
+                                windowSession.host.session.searchText = ""
                                 if path == folder.path {
                                     selectedSidebarItem = .folder(folder)
                                 } else {
@@ -305,14 +342,13 @@ struct ContentView: View {
                                 }
                             }
                         )
-                        .navigationTitle("Search: \(searchText)")
-                    } else if detailPhoto != nil {
-                        photoDetail(showInspector: $showInspector)
+                        .navigationTitle("Search: \(windowSession.host.session.searchText)")
+                    } else if let item = detailPhoto {
+                        photoDetail(item)
                             .toolbar {
                                 ToolbarItem(placement: .navigation) {
                                     Button {
-                                        returnToSelection = detailPhoto?.filePath
-                                        detailPhoto = nil
+                                        windowSession.host.session.backToGrid()
                                     } label: {
                                         Label("Back", systemImage: "chevron.left")
                                     }
@@ -344,18 +380,19 @@ struct ContentView: View {
                     }
                 }
             }
-            .searchable(text: $searchText, placement: .toolbar, prompt: "Search photos & folders")
-            .inspector(isPresented: $showInspector) {
+            .searchable(text: $windowSession.host.session.searchText, placement: .toolbar, prompt: "Search photos & folders")
+            .inspector(isPresented: $windowSession.host.session.inspectorVisible) {
                 if let photo = detailPhoto ?? selectedPhoto {
-                    PhotoInfoPanel(item: photo, isHDR: isPhotoHDR)
+                    let isHDR = windowSession.host.session.original(photo.filePath)?.isHDR == true
+                    PhotoInfoPanel(item: photo, isHDR: isHDR, owner: windowSession)
                         .inspectorColumnWidth(min: 250, ideal: 300, max: 400)
                 }
             }
 
-            if showImportPanel {
+            if windowSession.host.session.importPanelVisible {
                 Divider()
                 ImportPanelView(model: importModel) {
-                    showImportPanel = false
+                    windowSession.host.session.importPanelVisible = false
                 }
             }
         }
@@ -368,8 +405,7 @@ struct ContentView: View {
         if isFullScreen {
             exitFullScreen()
         } else if detailPhoto != nil {
-            returnToSelection = detailPhoto?.filePath
-            detailPhoto = nil
+            windowSession.host.session.backToGrid()
         } else if case .subfolder(let folder, let subPath) = selectedSidebarItem {
             navigateToParent(folder: folder, subPath: subPath)
         }
@@ -386,7 +422,7 @@ struct ContentView: View {
     }
 
     private func navigateToParent(folder: ScannedFolder, subPath: String) {
-        returnToSelection = subPath
+        windowSession.host.session.returnToSelection = subPath
         let parentPath = URL(fileURLWithPath: subPath).deletingLastPathComponent().path
         if parentPath == folder.path || parentPath.count < folder.path.count {
             selectedSidebarItem = .folder(folder)
@@ -402,26 +438,10 @@ struct ContentView: View {
         return ([rootName] + components).joined(separator: " › ")
     }
 
-    private func photoDetail(showInspector: Binding<Bool>) -> some View {
+    private func photoDetail(_ item: PhotoItem) -> some View {
         PhotoDetailView(
-        photo: Binding(
-            // Fallback to lastDetailPhoto when detailPhoto briefly becomes nil
-            // (user exited detail view while an async Task is still in flight).
-            get: { detailPhoto ?? lastDetailPhoto! },
-            set: { newValue in
-                detailPhoto = newValue
-                lastDetailPhoto = newValue
-                // Sync edits back to flatPhotos so navigatePhoto() returns the
-                // latest state when the user switches to another photo and back.
-                if let idx = viewModel.flatPhotos.firstIndex(where: { $0.filePath == newValue.filePath }) {
-                    viewModel.flatPhotos[idx] = newValue
-                }
-                viewModel.editGeneration += 1
-            }
-        ),
-            showInspector: showInspector,
-            isHDR: $isPhotoHDR,
-            viewModel: viewModel
+            windowSession: windowSession,
+            photo: item
         )
         .focusedSceneValue(\.photoNavigation, textFocus.isTextInputActive ? nil : detailNavigation)
     }
@@ -431,28 +451,24 @@ struct ContentView: View {
         switch selectedSidebarItem {
         case .folder(let folder):
             PhotoGridView(
-                viewModel: viewModel,
-                selectedPhoto: $selectedPhoto,
-                initialSelection: $returnToSelection,
-                onDoubleClick: { detailPhoto = $0 },
-                onNavigateToSubfolder: { path in
-                    selectedSidebarItem = .subfolder(folder, path)
-                },
-                folder: folder
-            )
-            .id(folder.path)   // 路徑改變時重建 view，讓 @Query predicate 更新
-            .navigationTitle(URL(fileURLWithPath: folder.path).lastPathComponent)
-        case .subfolder(let folder, let subPath):
-            PhotoGridView(
-                viewModel: viewModel,
-                selectedPhoto: $selectedPhoto,
-                initialSelection: $returnToSelection,
                 onDoubleClick: { detailPhoto = $0 },
                 onNavigateToSubfolder: { path in
                     selectedSidebarItem = .subfolder(folder, path)
                 },
                 folder: folder,
-                folderPath: subPath
+                owner: windowSession
+            )
+            .id(folder.path)   // 路徑改變時重建 view，讓 @Query predicate 更新
+            .navigationTitle(URL(fileURLWithPath: folder.path).lastPathComponent)
+        case .subfolder(let folder, let subPath):
+            PhotoGridView(
+                onDoubleClick: { detailPhoto = $0 },
+                onNavigateToSubfolder: { path in
+                    selectedSidebarItem = .subfolder(folder, path)
+                },
+                folder: folder,
+                folderPath: subPath,
+                owner: windowSession
             )
             .id(subPath)   // 路徑改變時重建 view，讓 @Query predicate 更新
             .navigationTitle(breadcrumb(root: folder.path, current: subPath))

@@ -96,6 +96,7 @@ struct PhotoItem: Identifiable, Sendable {
         if let d = exif.dateTaken { dateTaken = d }
     }
 
+    #if !SPECTRUM_CLI && !SESSION_SMOKE
     /// 從 VideoMetadata 更新影片 metadata 欄位。
     mutating func applyVideoMetadata(_ meta: VideoMetadata) {
         if let d = meta.duration { duration = d }
@@ -112,4 +113,5 @@ struct PhotoItem: Identifiable, Sendable {
     func resolveBookmarkData(from folders: [ScannedFolder]) -> Data? {
         folders.first { filePath.hasPrefix($0.path) }?.bookmarkData
     }
+    #endif
 }

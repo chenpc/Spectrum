@@ -214,9 +214,15 @@ class AVFMetalView: NSView, @unchecked Sendable {
     /// When true, suppress rendering until gyroCore is ready.
     nonisolated(unsafe) var waitingForGyro: Bool = false
 
-    /// Deferred pause state: when setPause is called before player exists, saved here.
+    /// Commands received before the new player is ready.
+    nonisolated(unsafe) private var pendingSeek: Double?
     nonisolated(unsafe) private var pendingPause: Bool? = nil
     nonisolated(unsafe) private(set) var player: AVPlayer?
+    private var sessionBuffer: Double?
+    func setBuffer(seconds: Double) {
+        sessionBuffer = seconds
+        playerItem?.preferredForwardBufferDuration = seconds
+    }
     nonisolated(unsafe) private var playerItem: AVPlayerItem?
     nonisolated(unsafe) private var videoOutput: AVPlayerItemVideoOutput?
     nonisolated(unsafe) private var displayLink: CVDisplayLink?
@@ -602,6 +608,7 @@ class AVFMetalView: NSView, @unchecked Sendable {
         renderFPS = 0; renderCV = 0; renderStability = 1
         isAnalyzing = false; isBuffering = false
         pendingPause = nil
+        pendingSeek = nil
         loadStartTime = CACurrentMediaTime()
 
         let url = URL(fileURLWithPath: path)
@@ -681,11 +688,12 @@ class AVFMetalView: NSView, @unchecked Sendable {
             // Pre-buffer before allowing playback to start (configurable in Settings → General).
             // Reduces stalling and gives the video output time to fill before audio starts.
             let bufferDuration = UserDefaults.standard.object(forKey: "preferredBufferDuration") as? Double ?? 5.0
-            item.preferredForwardBufferDuration = bufferDuration
+            item.preferredForwardBufferDuration = self.sessionBuffer ?? bufferDuration
             self.playerItem = item
 
             let newPlayer = AVPlayer(playerItem: item)
             newPlayer.isMuted = self.isMuted
+            newPlayer.volume = self._volume
             self.player = newPlayer
             self.isBuffering = true
 
@@ -729,6 +737,8 @@ class AVFMetalView: NSView, @unchecked Sendable {
                     self.isBuffering = false
                     let shouldPlay = capturedPendingPause.map { !$0 } ?? true
                     DispatchQueue.main.async {
+                        guard self.player === newPlayer else { return }
+                        if let seconds = self.pendingSeek { self.seek(to: seconds) }
                         if shouldPlay {
                             if self.waitingForGyro {
                                 // Gyro is still loading — defer play until loadGyroCore() fires.
@@ -840,10 +850,19 @@ class AVFMetalView: NSView, @unchecked Sendable {
     }
 
     nonisolated func seek(to seconds: Double) {
-        guard let p = player else { return }
+        guard let p = player, p.currentItem?.status == .readyToPlay else {
+            pendingSeek = seconds
+            return
+        }
+        pendingSeek = nil
         isEOFReached = false
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
-        p.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        p.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak p] finished in
+            // A paused or hidden Metal view may not draw again after a seek.
+            guard finished, let self, let p, self.player === p else { return }
+            let actual = p.currentTime().seconds
+            if actual.isFinite { self.currentTime = actual }
+        }
     }
 
     nonisolated(unsafe) private var _volume: Float = 1.0

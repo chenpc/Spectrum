@@ -28,12 +28,13 @@ extension URL {
 
     var isImageFile: Bool {
         // Fast path: explicitly listed RAW extensions are always treated as images.
-        if isCameraRawFile { return true }
+        if isCameraRawFile || ["jpg","jpeg","hif","heif","heic","png","tif","tiff","gif","webp"].contains(pathExtension.lowercased()) { return true }
         guard let type = UTType(filenameExtension: pathExtension) else { return false }
         return type.conforms(to: .image)
     }
 
     var isVideoFile: Bool {
+        if ["mov","mp4","m4v","mpg","mpeg","avi","mkv"].contains(pathExtension.lowercased()) { return true }
         guard let type = UTType(filenameExtension: pathExtension) else { return false }
         return type.conforms(to: .movie)
     }

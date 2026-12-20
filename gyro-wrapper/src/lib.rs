@@ -6,11 +6,11 @@
 //
 // API:
 //   gyrocore_load(path, lens_path, config_json) → opaque handle (NULL on failure)
-//   gyrocore_get_params(handle, buf40)      → 0 on success
-//   gyrocore_get_frame(handle, frame_idx, float_buf) → row_count*9 or -1
+//   gyrocore_get_params(handle, buf96)      → 0 on success
+//   gyrocore_get_frame(handle, frame_idx, float_buf) → row_count*14 + 9 or -1
 //   gyrocore_free(handle)
 //
-// gyrocore_get_params output layout (40 bytes, little-endian):
+// gyrocore_get_params output layout (96 bytes, little-endian):
 //   [0..4]   frame_count (u32)
 //   [4..8]   row_count   (u32)   – per-frame matrix rows (= vid_h when RS)
 //   [8..12]  video_w     (u32)
@@ -21,7 +21,10 @@
 //   [32..36] cx          (f32)   – principal point x
 //   [36..40] cy          (f32)
 //
-// gyrocore_get_frame output: row_count × 9 × f32 (3×3 matrix per row, row-major)
+//   [40..88] k[12]     (f32)   – distortion coefficients
+//   [88..92] distortion_model (i32)
+//   [92..96] r_limit (f32)
+// gyrocore_get_frame output: row_count × 14 floats followed by 9 frame parameters
 //
 // Shader pipeline (gyroflow convention):
 //   (_x,_y,_w) = mat3 × (out_px.x, out_px.y, 1)
