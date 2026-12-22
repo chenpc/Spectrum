@@ -992,6 +992,28 @@ extension SessionPlayerViewTests {
 #endif
 
 extension SpectrumSessionTests {
+    func testLaunchServicesAndDirectExecutionDefaults() {
+        let id = "com.spectrum.Spectrum"
+        let job = "application." + id + ".123.456"
+        XCTAssertTrue(AppLaunchArgs.isDesktopLaunch(parent: 1, service: job, bundleID: id))
+        XCTAssertFalse(AppLaunchArgs.isDesktopLaunch(parent: 42, service: job, bundleID: id))
+        XCTAssertFalse(AppLaunchArgs.isDesktopLaunch(parent: 1, service: nil, bundleID: id))
+        XCTAssertFalse(AppLaunchArgs.isDesktopLaunch(parent: 1, service: "application.other.123", bundleID: id))
+        for desktop in [true, false] {
+            func parse(_ flags: String...) -> AppLaunchArgs {
+                AppLaunchArgs(args: ["Spectrum"] + flags, desktopLaunch: desktop)
+            }
+            XCTAssertEqual(parse().headless, !desktop)
+            XCTAssertTrue(parse().enableMCP)
+            XCTAssertEqual(parse("--disable-mcp").headless, !desktop)
+            XCTAssertFalse(parse("--disable-mcp").enableMCP)
+            XCTAssertTrue(parse("--headless").headless)
+            XCTAssertFalse(parse("--disable-headless").headless)
+            XCTAssertTrue(parse("--disable-headless", "--headless").headless)
+            XCTAssertFalse(parse("--headless", "--disable-headless").headless)
+        }
+    }
+
     @MainActor
     func testDesktopAutomationDefaultsAndRememberedAccess() throws {
         let fm = FileManager.default

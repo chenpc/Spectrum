@@ -81,12 +81,15 @@ build/spectrum-cli mcp --server --automation-read-root "$PWD/SpectrumUITests/E2E
 
 | Spectrum 啟動參數 | GUI | MCP |
 | --- | --- | --- |
-| 無 | 不開視窗，不載入 SwiftData 圖庫 | 背景 Session |
+| Finder 雙擊、Dock 或 `open -a Spectrum` | 顯示 | 控制桌面視窗 |
+| 直接執行 binary 或 `./run.sh` | 不開視窗，不載入 SwiftData 圖庫 | 背景 Session |
+| `--headless` | 不開視窗 | 背景 Session |
 | `--disable-headless` | 顯示 | 控制桌面視窗 |
-| `--disable-mcp` | 不開視窗 | 不啟動服務，程式直接結束 |
+| Finder 或 `open` 啟動時指定 `--disable-mcp` | 顯示 | 關閉 |
+| 直接執行 binary 時指定 `--disable-mcp` | 不開視窗 | 不啟動服務，程式直接結束 |
 | `--disable-headless --disable-mcp` | 顯示 | 啟動時關閉 |
 
-兩個旗標各自生效且不寫入偏好設定。舊的 `--enable-mcp` 已不需要。GUI 模式可在 Settings → Automation 切換當次連線。啟動旗標只對新行程生效。
+視窗模式與 MCP 開關各自生效且不寫入偏好設定。若同時傳入 `--headless` 與 `--disable-headless`，以最後一個為準。舊的 `--enable-mcp` 已不需要。GUI 模式可在 Settings → Automation 切換當次連線。啟動旗標只對新行程生效。
 
 ```sh
 ./build.sh
@@ -113,7 +116,7 @@ build/spectrum-cli mcp --automation-read-root "$folder" --automation-write-root 
 
 MCP 每次呼叫重新讀取 `~/Library/Application Support/Spectrum/Automation/agent-connection.json`。同目錄的 `agent-control.token` 權限為 0600，雙方用 32 位元組 nonce 及 HMAC-SHA256 驗證。請勿分享 token。變更授權目錄後，舊參數會被拒絕。若收到 outcome unknown，請先檢查文件與輸出，避免重複操作。
 
-`--when-closed` 預設為 `error`。`launch` 嘗試開啟 CLI 旁或 Debug 建置目錄內的 Spectrum.app，新行程預設使用背景 MCP，不會替執行中的視窗切換開關。`headless` 會固定使用該 MCP 行程的獨立 Session，直到重新啟動行程。Live 編輯在記憶體內進行，指定 `doc` 可操作背景文件，畫面不隨之切換。要寫入磁碟請明確呼叫 `doc_save` 或 `doc_export`。
+`--when-closed` 預設為 `error`。`launch` 嘗試開啟 CLI 旁或 Debug 建置目錄內的 Spectrum.app，透過 `open --args --headless` 明確要求背景 MCP，不會替執行中的視窗切換開關。`headless` 會固定使用該 MCP 行程的獨立 Session，直到重新啟動行程。Live 編輯在記憶體內進行，指定 `doc` 可操作背景文件，畫面不隨之切換。要寫入磁碟請明確呼叫 `doc_save` 或 `doc_export`。
 
 ## 工作與匯出
 
@@ -209,6 +212,8 @@ build/spectrum-cli run --live --automation-read-root /absolute/input \
 測試會檢查協定版本回覆、工具參數 schema、資源內容與錯誤碼，並用文件清單及作用中文件驗證切換和關閉。兩份文件交錯編輯和復原後，另開 MCP 行程讀回 XMP 並比對預覽，再測試重存、外部變更與另存。匯出案例透過 macOS 的 `sips` 解碼 BMP，取樣確認翻轉後的紅藍位置。讀寫權限分開測試，Headless 另驗證多個讀取目錄與符號連結限制。
 
 `build/coverage/mcp/` 包含 `report.txt`、`summary.json` 和 `html/index.html`。報告涵蓋 CLI 與 Session 的 11 個 Swift 檔案，不合併原生 XCTest，也不代表整個 App 的覆蓋率。正常結束或測試失敗時會移除該次測試的執行檔、媒體、連線資訊和 LLVM 原始資料。保留報告、`build/test.log`、Xcode 建置產物與編譯快取。
+
+批次測試在同一份文件依序裁切、匯出 JPEG 和複製原檔，確認進度通知、成品尺寸與原始位元組。遇到檔名衝突或未知命令時，檢查已完成的編輯仍可復原、後續命令未執行、既有檔案未被覆寫。啟動失敗測試會把 CLI 複製到沒有 Spectrum.app 的暫存目錄，確認找不到 App 時回傳錯誤，不會開啟桌面視窗。
 
 案例包含多選、翻頁、搜尋、匯入、預覽像素尺寸、復原後 PNG 逐位元組比對、裁切草稿、Live Photo、影片與 Gyro、文件複製、XMP、匯出和路徑限制。測試資料和連線資訊皆放在暫存目錄，不使用日常桌面視窗的授權。
 

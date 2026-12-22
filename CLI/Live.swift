@@ -28,7 +28,7 @@ struct LiveClient {
       else { throw SessionError("No Spectrum.app beside the CLI") }
       let process = Process()
       process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-      process.arguments = [app.path]
+      process.arguments = [app.path, "--args", "--headless"]
       process.standardInput = FileHandle.nullDevice
       process.standardOutput = FileHandle.nullDevice
       try process.run()

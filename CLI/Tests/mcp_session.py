@@ -152,10 +152,13 @@ def library(call):
     assert not call("library_search", query="no-match")["items"]
     assert call("library_select", paths=[PHOTO])["selectedCount"] == 1
     assert call("library_select", mode="toggle", paths=[VIDEO])["selectedCount"] == 2
+    assert call("library_select", mode="toggle", paths=[VIDEO])["selectedCount"] == 1
+    assert Path(call("ui_inspect")["anchor"]).name == PHOTO
     assert call("library_navigate", action="all")["selectedCount"] == listing["total"]
     assert call("library_navigate", action="clear")["selectedCount"] == 0
     order = [item["path"] for item in listing["items"]]
-    call("library_select", paths=[order[0]])
+    call("library_navigate", action="next")
+    assert call("ui_inspect")["selection"] == order[:1]
     assert call("library_select", paths=[order[2]], mode="extend")["selectedCount"] == 3
     call("library_select", paths=[order[0]])
     for forward, reverse in (("next", "previous"), ("down", "up"), ("pageDown", "pageUp")):
@@ -168,6 +171,13 @@ def library(call):
     call("library_navigate", action="open")
     assert call("ui_inspect")["visible"] == call("doc_inspect")["document"]["id"]
     assert call("library_back")["visible"] is None
+    first = call("library_show", path=order[0])["document"]["id"]
+    assert "End of filmstrip" in call("library_navigate", action="previous", rejected=True)
+    assert call("ui_inspect")["visible"] == first
+    second = call("library_navigate", action="next")["document"]
+    assert second["path"] == order[1] and call("ui_inspect")["visible"] == second["id"]
+    assert call("library_navigate", action="previous")["document"]["id"] == first
+    call("library_back")
     assert call("import_scan", folder=".", limit=2)["truncated"]
     assert call("ui_inspect")["imports"]
     settings = dict(theme="dark", diagnostics=False, imports=False, bufferSeconds=2, inspector=True)
@@ -220,6 +230,8 @@ def video(call):
     cmd = call.command
     call("library_show", path="pair.jpg")
     assert cmd("livePhoto.play")["livePlaying"]
+    frame = call("render_preview", max_side=160)
+    assert struct.unpack(">II", frame[16:24]) == (160, 88)
     assert not cmd("livePhoto.stop")["livePlaying"]
     call("library_show", path=VIDEO)
     metadata = call("media_metadata")["metadata"]
@@ -480,6 +492,125 @@ def permissions(binaries):
     print("MCP permissions passed")
 
 
+def invalid(call, tool, **arguments):
+    return call.rpc("tools/call", -32602, name=tool, arguments=arguments)
+
+
+def boundaries(call, root):
+    call("library_browse", folder=".")
+    call("library_navigate", action="clear")
+    call("library_navigate", action="open", rejected=True)
+    call("library_open", rejected=True)
+    invalid(call, "library_show")
+    call("library_show", path="missing.jpg", rejected=True)
+    call("library_select", paths=["missing.jpg"], rejected=True)
+    call("library_search", query="photo", folder="absent", rejected=True)
+    call("import_scan", folder=str(root.parent), rejected=True)
+    state = call("ui_inspect")
+    for tool, args in (
+        ("library_search", dict(query="x")), ("library_list", dict(offset=-1)),
+        ("library_select", dict(paths=[PHOTO], mode="invalid")),
+        ("library_select", dict(paths=[PHOTO] * 501)),
+        ("library_navigate", dict(action="unknown")),
+        ("ui_set", dict(bufferSeconds=3)), ("ui_set", dict(theme="bad")),
+        ("command_batch", dict(commands=[{"id": "edit.undo"}] * 257)),
+    ):
+        invalid(call, tool, **args)
+    assert call("ui_inspect") == state
+    call("library_mkdir", path="occupied")
+    call("library_mkdir", path="occupied", rejected=True)
+    call("library_mkdir", path="other")
+    invalid(call, "library_rename", path="occupied", name="../bad")
+    call("library_rename", path="occupied", name="other", rejected=True)
+    if state["window"]:
+        call("library_navigate", folder="occupied", action="all", rejected=True)
+        call("library_select", folder="occupied", paths=[], rejected=True)
+    call("library_browse", folder="occupied")
+    call("library_rename", path="occupied", name="new", rejected=True)
+    assert (root / "occupied").is_dir() and not (root / "new").exists()
+    call("library_browse", folder=".")
+    for name in ("bad.jpg", "empty.mp4"):
+        (root / name).touch()
+        call("doc_open", path=name, rejected=True)
+    call("doc_open", path="occupied", rejected=True)
+    call("doc_inspect", doc="missing", rejected=True)
+    doc = call("doc_open", path=VIDEO)["document"]
+    for command, params in (("video.seek", {"seconds": -1}), ("video.volume", {"level": 2}),
+                            ("view.zoom", {"factor": 0}), ("unknown", {})):
+        call("command_run", id=command, params=params, rejected=True)
+    for command, params in (("video.seek", {"seconds": True}), ("video.volume", {"level": False}),
+                            ("view.zoom", {"factor": "1"}), ("video.mute", {"enabled": 1}),
+                            ("image.crop", {}), ("image.flipH", {"extra": True})):
+        invalid(call, "command_run", id=command, params=params)
+    assert call("doc_inspect")["document"] == doc
+    call("doc_open", path=PHOTO)
+    call("command_run", id="video.play", rejected=True)
+    call("command_run", id="livePhoto.play", rejected=True)
+    invalid(call, "doc_copy", path="wrong.mov")
+    call.rpc("tools/call", -32602, name="render_preview", arguments=[])
+    call.rpc("tools/call", -32602, name="render_preview", _meta={"progressToken": True})
+    assert not call("jobs_list")["jobs"]
+
+
+def render_batch(call, root):
+    stripes(root / "batch.png", 160, 80)
+    doc = call("doc_open", path="batch.png")["document"]["id"]
+    steps = [{"id": "image.crop", "params": dict(x=0, y=0, width=0.5, height=1)},
+             {"id": "file.export", "params": {"path": "crop.jpg"}},
+             {"id": "file.copyOriginal", "params": {"path": "original.png"}}]
+    request = next(call.ids)
+    call.write(id=request, method="tools/call", params={
+        "name": "command_batch", "arguments": {"doc": doc, "commands": steps},
+        "_meta": {"progressToken": "batch"},
+    })
+    progress = []
+    while True:
+        reply = json.loads(call.receive())
+        if reply.get("method") != "notifications/progress":
+            assert reply["id"] == request and not reply["result"].get("isError"), reply
+            result = json.loads(reply["result"]["content"][0]["text"])
+            break
+        params = reply["params"]
+        assert params["progressToken"] == "batch" and params["total"] == 100
+        progress.append(params["progress"])
+    assert progress and progress == sorted(set(progress)) and 0 <= progress[0] <= progress[-1] <= 100
+    assert result["completed"] == 3 and not result["failed"], result.get("error")
+    assert (root / "original.png").read_bytes() == (root / "batch.png").read_bytes()
+    exported = (root / "crop.jpg").read_bytes()
+    assert exported.startswith(b"\xff\xd8")
+    call("doc_open", path="crop.jpg")
+    assert struct.unpack(">II", call("render_preview", max_side=80)[16:24]) == (80, 80)
+    for failure in (steps[1], {"id": "unknown"}):
+        result = json.loads(call("command_batch", rejected=True, doc=doc, commands=[
+            {"id": "image.rotateRight"}, failure, {"id": "image.flipH"}]))
+        assert result["completed"] == result["failed"] == len(result["results"]) == 1
+        assert result["error"]
+        edited = call("doc_inspect", doc=doc)["document"]
+        assert edited["rotation"] == 90 and not edited["flipH"]
+        call("command_run", doc=doc, id="edit.undo")
+    assert (root / "crop.jpg").read_bytes() == exported and not call("jobs_list")["jobs"]
+
+
+def launch_errors(binaries):
+    with tempfile.TemporaryDirectory() as tmp:
+        cli = [binaries / "client", "mcp"]
+        root = ["--automation-read-root", tmp]
+        for args, message in (
+            ([], "Supply --automation"), (["--automation-read-root"], "Missing value"),
+            (["--when-closed", "bad"], "Expected launch"),
+            (root + ["--server", "--headless"], "cannot be combined"),
+            (root + ["--unknown", "x"], "Unexpected"),
+            (["--automation-read-root", tmp + "/missing"], "Cannot open root"),
+        ):
+            result = subprocess.run(cli + args, input="", capture_output=True, text=True, timeout=10)
+            assert result.returncode == 2 and message in result.stderr, result.stderr
+        # Make the launch fallback fail before invoking macOS open, even with local app builds.
+        cli[0] = shutil.copy2(cli[0], Path(tmp) / "client")
+        with process(cli + root + ["--when-closed", "launch"], Path(tmp) / "endpoint") as streams:
+            call = MCP(*streams)
+            assert "No Spectrum.app" in call("doc_inspect", rejected=True)
+
+
 def run(mode, binaries):
     with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
         discovery = Path(tmp) / "endpoint"
@@ -505,6 +636,8 @@ def run(mode, binaries):
         files(call, root)
         persistence(call, root, binaries)
         pixels_and_cancel(call, root)
+        boundaries(call, root)
+        render_batch(call, root)
         assert commands == call.commands, commands ^ call.commands
         missing = call.available - call.tools - call.rejections
         assert not missing, missing
@@ -520,3 +653,4 @@ if __name__ == "__main__":
     for mode in ("headless", "live"):
         run(mode, Path(sys.argv[1]))
     permissions(Path(sys.argv[1]))
+    launch_errors(Path(sys.argv[1]))

@@ -32,7 +32,7 @@ while [[ $# -gt 0 ]]; do
         -c|--clean)   BUILD_ARGS+=("$1"); shift ;;
         -v|--verbose) BUILD_ARGS+=("$1"); shift ;;
         -h|--help)    usage; exit 0 ;;
-        --disable-mcp|--disable-headless|--enable-mcp) APP_ARGS+=("$1"); shift ;;
+        --disable-mcp|--headless|--disable-headless|--enable-mcp) APP_ARGS+=("$1"); shift ;;
         --add-folder) APP_ARGS+=("$1" "$2"); shift 2 ;;
         --userdir)    APP_ARGS+=("$1" "$2"); shift 2 ;;
         *)            echo "Unknown option: $1"; usage; exit 1 ;;

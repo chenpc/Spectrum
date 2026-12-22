@@ -97,6 +97,8 @@ cd Spectrum
 ./release.sh
 ```
 
+For a local Release build, run `./install.sh`. It uses ad hoc signing without a development certificate and installs to `/Applications/Spectrum.app`. Use `INSTALL_DIR="$HOME/Applications" ./install.sh` for a per-user installation. The build log is saved in `build/build.log`. This build is for local use only.
+
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for prerequisites, build options, and architecture details.
 
 ## License
@@ -105,7 +107,9 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for prerequisites, build options,
 
 ## CLI and MCP
 
-Spectrum starts as a background MCP host by default. Use `--disable-headless` to open the GUI and `--disable-mcp` to start without the listener. With both flags you get the GUI alone. With only `--disable-mcp` there is no window or service, so the process exits.
+Opening Spectrum.app in Finder, from the Dock, or with `open -a Spectrum` starts the GUI with MCP. Running `Spectrum.app/Contents/MacOS/Spectrum` directly or using `./run.sh` starts a background MCP host. Use `--headless` or `--disable-headless` to force background or GUI mode. The independent `--disable-mcp` flag turns off the listener. A background launch without MCP exits immediately.
+
+Launch options apply to a new process. If a background instance already owns the MCP endpoint, quit that instance before starting the GUI with MCP.
 
 The listener uses loopback. The app remembers folders and port selected in **Settings → Automation**. The default agent folder is `~/Documents/ArtCraft/Agents/Spectrum`. Connect using `spectrum-cli mcp` with matching root flags. The separate `mcp --headless` command creates a private session.
 

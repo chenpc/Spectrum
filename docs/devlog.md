@@ -1434,3 +1434,13 @@ Spectrum 預設啟動無視窗 Session，跳過 SwiftUI、SwiftData 和圖庫鎖
 新增文件切換及關閉後的狀態檢查、跨文件復原與儲存、另開行程讀回 XMP、覆寫保護、匯出像素取樣、進行中的 job_cancel、協定資源與資料夾權限案例。模擬 doc_select、doc_close、file.close 回報成功卻未改變狀態，三種情況都會讓測試失敗。
 
 執行 `./test.sh --coverage`，Headless 和 Live 各驗證 39 個命令。相同 11 個 Swift 檔案的 MCP 行覆蓋率由 86.21% 提升到 87.97%，函式 85.32%，區域 77.54%。原生測試 311 通過、2 跳過、0 失敗。未執行 GUI 測試。確認正常完成及刻意失敗後 MCP 暫存目錄均已清除。
+
+## MCP 行覆蓋率超過 90%
+
+補強照片切換與邊界、Live Photo 播放預覽、批次裁切和匯出、進度通知、部分失敗、無效輸入與啟動失敗測試。執行 `./test.sh --coverage`，維持相同 11 個 Swift 檔案和 3,357 行，覆蓋行數由 2,953 增加至 3,041，行覆蓋率從 87.97% 提升到 90.59%。函式 87.10%，區域 81.97%。原生測試 311 通過，2 跳過，0 失敗。未執行 GUI 測試。
+
+## 區分桌面與命令列啟動
+
+Finder、Dock 和 macOS open 啟動時預設 GUI + MCP，直接執行 binary 和 run.sh 預設 Headless + MCP。CLI 的 --when-closed launch 明確指定 --headless。視窗模式可使用 --headless 或 --disable-headless 覆寫。
+
+執行 ./test.sh --coverage，預設沒有跑 GUI 測試。314 項原生測試中 312 項通過、2 項跳過，MCP 行覆蓋率 90.59%。另以 macOS open 啟動隔離的測試 App，透過 MCP 驗證預設 window=true，加入 --headless 後 window=false。

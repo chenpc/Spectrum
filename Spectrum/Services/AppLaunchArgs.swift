@@ -11,7 +11,18 @@ import Foundation
 /// app 把所有 library、thumbnails、UserDefaults 都放到這裡，
 /// 確保每次測試都是完全隔離的新環境。
 final class AppLaunchArgs: Sendable {
-    static let shared = AppLaunchArgs()
+    // LaunchServices starts Finder, Dock and open launches as launchd app jobs.
+    // A shell or pipe may have no TTY, so stdin is not a launch-mode signal.
+    static let shared = AppLaunchArgs(desktopLaunch: isDesktopLaunch(
+        parent: getppid(), service: ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"],
+        bundleID: Bundle.main.bundleIdentifier
+    ))
+
+    static func isDesktopLaunch(parent: pid_t, service: String?, bundleID: String?) -> Bool {
+        guard parent == 1, let service, let bundleID, !bundleID.isEmpty else { return false }
+        let name = "application." + bundleID
+        return service == name || service.hasPrefix(name + ".")
+    }
 
     /// 測試隔離目錄：由外部（測試或 shell）用 mktemp 建立，app 直接使用不清除。
     /// 設定後 SpectrumLibrary 和 UserDefaults 都會重導向到此目錄下。
@@ -34,14 +45,14 @@ final class AppLaunchArgs: Sendable {
     let enableMCP: Bool
     let headless: Bool
 
-    init(args: [String] = CommandLine.arguments) {
+    init(args: [String] = CommandLine.arguments, desktopLaunch: Bool = false) {
         var userDir: URL? = nil
         var folder: URL? = nil
         var importSource: URL? = nil
         var importThrottleMs: Int? = nil
         var stdout = false
         var mcp = true
-        var headless = true
+        var headless = !desktopLaunch
 
         var i = 1
         while i < args.count {
@@ -74,6 +85,8 @@ final class AppLaunchArgs: Sendable {
                 if i < args.count { importThrottleMs = Int(args[i]) }
             } else if arg == "--disable-mcp" {
                 mcp = false
+            } else if arg == "--headless" {
+                headless = true
             } else if arg == "--disable-headless" {
                 headless = false
             } else if arg == "--log-stdout" {
